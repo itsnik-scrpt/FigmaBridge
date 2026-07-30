@@ -1,0 +1,19 @@
+{
+  "name": "figmabridge-plugin",
+  "version": "1.0.0",
+  "description": "FigmaBridge Figma plugin: extracts Figma documents into FigmaBridge IR and streams them to a local bridge server over WebSocket.",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.js",
+    "typecheck": "tsc --noEmit",
+    "watch": "node build.js --watch"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.90.0",
+    "esbuild": "^0.20.2",
+    "typescript": "^5.3.3",
+    "ws": "^8.16.0"
+  }
+}

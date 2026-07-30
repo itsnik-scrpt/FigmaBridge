@@ -1,0 +1,31 @@
+name: Stale issue & PR hygiene
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          stale-issue-message: >
+            This issue has been inactive for 60 days. If it's still relevant,
+            add a comment or it will be closed in 14 days. Roadmap-tracked items
+            are exempt via the `pinned` label.
+          stale-pr-message: >
+            This pull request has been inactive for 45 days. Please rebase and
+            respond to review feedback, or it will be closed in 14 days.
+          days-before-issue-stale: 60
+          days-before-pr-stale: 45
+          days-before-close: 14
+          exempt-issue-labels: "pinned,roadmap,good first issue"
+          exempt-pr-labels: "pinned,work-in-progress"
+          stale-issue-label: "stale"
+          stale-pr-label: "stale"

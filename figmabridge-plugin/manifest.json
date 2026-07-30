@@ -1,0 +1,14 @@
+{
+  "name": "FigmaBridge",
+  "id": "figmabridge",
+  "api": "1.0.0",
+  "main": "dist/main.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma", "dev"],
+  "capabilities": [],
+  "enableProposedApi": false,
+  "permissions": [],
+  "networkAccess": {
+    "allowedDomains": ["ws://localhost:4300", "http://localhost:4300"]
+  }
+}

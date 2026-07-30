@@ -1,0 +1,725 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://figmabridge.dev/schemas/FigmaBridgeIR.v1.json",
+  "title": "FigmaBridge Intermediate Representation v1",
+  "description": "Hand-written JSON Schema (draft 2020-12) describing the FigmaBridge IR v1 document format, mirroring the TypeScript interfaces in src/ir.ts and the zod schemas in src/validate.ts.",
+  "$ref": "#/definitions/IRDocument",
+  "definitions": {
+    "IRColor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["r", "g", "b", "a"],
+      "properties": {
+        "r": { "type": "number", "minimum": 0, "maximum": 1 },
+        "g": { "type": "number", "minimum": 0, "maximum": 1 },
+        "b": { "type": "number", "minimum": 0, "maximum": 1 },
+        "a": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "IRDimensionMode": {
+      "type": "string",
+      "enum": ["FIXED", "HUG_CONTENT", "FILL_CONTAINER"]
+    },
+
+    "IRDimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "value"],
+      "properties": {
+        "mode": { "$ref": "#/definitions/IRDimensionMode" },
+        "value": { "type": "number" }
+      }
+    },
+
+    "IRLayoutMode": {
+      "type": "string",
+      "enum": ["NONE", "HORIZONTAL", "VERTICAL"]
+    },
+    "IRPrimaryAxisAlign": {
+      "type": "string",
+      "enum": ["START", "CENTER", "END", "SPACE_BETWEEN"]
+    },
+    "IRCounterAxisAlign": {
+      "type": "string",
+      "enum": ["START", "CENTER", "END", "STRETCH"]
+    },
+    "IRAxisSizingMode": {
+      "type": "string",
+      "enum": ["FIXED", "HUG_CONTENT", "FILL_CONTAINER"]
+    },
+    "IRLayoutWrap": {
+      "type": "string",
+      "enum": ["NO_WRAP", "WRAP"]
+    },
+    "IRPadding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "right", "bottom", "left"],
+      "properties": {
+        "top": { "type": "number" },
+        "right": { "type": "number" },
+        "bottom": { "type": "number" },
+        "left": { "type": "number" }
+      }
+    },
+    "IRLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "primaryAxisAlign",
+        "counterAxisAlign",
+        "primaryAxisSizing",
+        "counterAxisSizing",
+        "width",
+        "height",
+        "padding",
+        "itemSpacing",
+        "layoutWrap"
+      ],
+      "properties": {
+        "mode": { "$ref": "#/definitions/IRLayoutMode" },
+        "primaryAxisAlign": { "$ref": "#/definitions/IRPrimaryAxisAlign" },
+        "counterAxisAlign": { "$ref": "#/definitions/IRCounterAxisAlign" },
+        "primaryAxisSizing": { "$ref": "#/definitions/IRAxisSizingMode" },
+        "counterAxisSizing": { "$ref": "#/definitions/IRAxisSizingMode" },
+        "width": { "$ref": "#/definitions/IRDimension" },
+        "height": { "$ref": "#/definitions/IRDimension" },
+        "padding": { "$ref": "#/definitions/IRPadding" },
+        "itemSpacing": { "type": "number" },
+        "counterAxisSpacing": { "type": "number" },
+        "layoutWrap": { "$ref": "#/definitions/IRLayoutWrap" }
+      }
+    },
+
+    "IRGradientStop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position", "color"],
+      "properties": {
+        "position": { "type": "number", "minimum": 0, "maximum": 1 },
+        "color": { "$ref": "#/definitions/IRColor" }
+      }
+    },
+    "IRGradientTransform": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "IRImageScaleMode": {
+      "type": "string",
+      "enum": ["FILL", "FIT", "TILE", "STRETCH"]
+    },
+    "IRSolidPaint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "color"],
+      "properties": {
+        "type": { "const": "SOLID" },
+        "color": { "$ref": "#/definitions/IRColor" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRGradientLinearPaint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "gradientStops", "gradientTransform"],
+      "properties": {
+        "type": { "const": "GRADIENT_LINEAR" },
+        "gradientStops": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/IRGradientStop" }
+        },
+        "gradientTransform": { "$ref": "#/definitions/IRGradientTransform" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRGradientRadialPaint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "gradientStops", "gradientTransform"],
+      "properties": {
+        "type": { "const": "GRADIENT_RADIAL" },
+        "gradientStops": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/IRGradientStop" }
+        },
+        "gradientTransform": { "$ref": "#/definitions/IRGradientTransform" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRImagePaint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "imageHash", "scaleMode"],
+      "properties": {
+        "type": { "const": "IMAGE" },
+        "imageHash": { "type": "string" },
+        "scaleMode": { "$ref": "#/definitions/IRImageScaleMode" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRPaint": {
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        { "$ref": "#/definitions/IRSolidPaint" },
+        { "$ref": "#/definitions/IRGradientLinearPaint" },
+        { "$ref": "#/definitions/IRGradientRadialPaint" },
+        { "$ref": "#/definitions/IRImagePaint" }
+      ]
+    },
+
+    "IREffectOffset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "IRDropShadowEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "color", "offset", "radius", "spread", "visible"],
+      "properties": {
+        "type": { "const": "DROP_SHADOW" },
+        "color": { "$ref": "#/definitions/IRColor" },
+        "offset": { "$ref": "#/definitions/IREffectOffset" },
+        "radius": { "type": "number" },
+        "spread": { "type": "number" },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRInnerShadowEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "color", "offset", "radius", "spread", "visible"],
+      "properties": {
+        "type": { "const": "INNER_SHADOW" },
+        "color": { "$ref": "#/definitions/IRColor" },
+        "offset": { "$ref": "#/definitions/IREffectOffset" },
+        "radius": { "type": "number" },
+        "spread": { "type": "number" },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRLayerBlurEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "radius", "visible"],
+      "properties": {
+        "type": { "const": "LAYER_BLUR" },
+        "radius": { "type": "number" },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IRBackgroundBlurEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "radius", "visible"],
+      "properties": {
+        "type": { "const": "BACKGROUND_BLUR" },
+        "radius": { "type": "number" },
+        "visible": { "type": "boolean" }
+      }
+    },
+    "IREffect": {
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        { "$ref": "#/definitions/IRDropShadowEffect" },
+        { "$ref": "#/definitions/IRInnerShadowEffect" },
+        { "$ref": "#/definitions/IRLayerBlurEffect" },
+        { "$ref": "#/definitions/IRBackgroundBlurEffect" }
+      ]
+    },
+
+    "IRStrokeAlign": {
+      "type": "string",
+      "enum": ["INSIDE", "CENTER", "OUTSIDE"]
+    },
+    "IRBlendMode": {
+      "type": "string",
+      "enum": [
+        "NORMAL",
+        "DARKEN",
+        "MULTIPLY",
+        "COLOR_BURN",
+        "LIGHTEN",
+        "SCREEN",
+        "COLOR_DODGE",
+        "OVERLAY",
+        "SOFT_LIGHT",
+        "HARD_LIGHT",
+        "DIFFERENCE",
+        "EXCLUSION",
+        "HUE",
+        "SATURATION",
+        "COLOR",
+        "LUMINOSITY"
+      ]
+    },
+    "IRCornerRadiusPerCorner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topLeft", "topRight", "bottomRight", "bottomLeft"],
+      "properties": {
+        "topLeft": { "type": "number" },
+        "topRight": { "type": "number" },
+        "bottomRight": { "type": "number" },
+        "bottomLeft": { "type": "number" }
+      }
+    },
+    "IRCornerRadius": {
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/definitions/IRCornerRadiusPerCorner" }
+      ]
+    },
+    "IRStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fills",
+        "strokes",
+        "strokeWeight",
+        "strokeAlign",
+        "cornerRadius",
+        "effects",
+        "blendMode",
+        "opacity"
+      ],
+      "properties": {
+        "fills": { "type": "array", "items": { "$ref": "#/definitions/IRPaint" } },
+        "strokes": { "type": "array", "items": { "$ref": "#/definitions/IRPaint" } },
+        "strokeWeight": { "type": "number" },
+        "strokeAlign": { "$ref": "#/definitions/IRStrokeAlign" },
+        "cornerRadius": { "$ref": "#/definitions/IRCornerRadius" },
+        "effects": { "type": "array", "items": { "$ref": "#/definitions/IREffect" } },
+        "blendMode": { "$ref": "#/definitions/IRBlendMode" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "IRLineHeightUnit": {
+      "type": "string",
+      "enum": ["PIXELS", "PERCENT", "AUTO"]
+    },
+    "IRLineHeight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit"],
+      "properties": {
+        "unit": { "$ref": "#/definitions/IRLineHeightUnit" },
+        "value": { "type": "number" }
+      }
+    },
+    "IRLetterSpacingUnit": {
+      "type": "string",
+      "enum": ["PIXELS", "PERCENT"]
+    },
+    "IRLetterSpacing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "value"],
+      "properties": {
+        "unit": { "$ref": "#/definitions/IRLetterSpacingUnit" },
+        "value": { "type": "number" }
+      }
+    },
+    "IRTextAlignHorizontal": {
+      "type": "string",
+      "enum": ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]
+    },
+    "IRTextAlignVertical": {
+      "type": "string",
+      "enum": ["TOP", "CENTER", "BOTTOM"]
+    },
+    "IRTextAutoResize": {
+      "type": "string",
+      "enum": ["NONE", "WIDTH_AND_HEIGHT", "HEIGHT", "TRUNCATE"]
+    },
+    "IRTextDecoration": {
+      "type": "string",
+      "enum": ["NONE", "UNDERLINE", "STRIKETHROUGH"]
+    },
+    "IRTextCase": {
+      "type": "string",
+      "enum": ["ORIGINAL", "UPPER", "LOWER", "TITLE"]
+    },
+    "IRText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "characters",
+        "fontFamily",
+        "fontWeight",
+        "fontStyle",
+        "fontSize",
+        "lineHeight",
+        "letterSpacing",
+        "textAlignHorizontal",
+        "textAlignVertical",
+        "textAutoResize",
+        "textDecoration",
+        "textCase",
+        "fills"
+      ],
+      "properties": {
+        "characters": { "type": "string" },
+        "fontFamily": { "type": "string" },
+        "fontWeight": { "type": "number", "minimum": 100, "maximum": 900 },
+        "fontStyle": { "type": "string" },
+        "fontSize": { "type": "number", "exclusiveMinimum": 0 },
+        "lineHeight": { "$ref": "#/definitions/IRLineHeight" },
+        "letterSpacing": { "$ref": "#/definitions/IRLetterSpacing" },
+        "textAlignHorizontal": { "$ref": "#/definitions/IRTextAlignHorizontal" },
+        "textAlignVertical": { "$ref": "#/definitions/IRTextAlignVertical" },
+        "textAutoResize": { "$ref": "#/definitions/IRTextAutoResize" },
+        "textDecoration": { "$ref": "#/definitions/IRTextDecoration" },
+        "textCase": { "$ref": "#/definitions/IRTextCase" },
+        "fills": { "type": "array", "items": { "$ref": "#/definitions/IRPaint" } }
+      }
+    },
+    "IRTextStyleToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fontFamily",
+        "fontWeight",
+        "fontStyle",
+        "fontSize",
+        "lineHeight",
+        "letterSpacing",
+        "textCase",
+        "textDecoration"
+      ],
+      "properties": {
+        "fontFamily": { "type": "string" },
+        "fontWeight": { "type": "number", "minimum": 100, "maximum": 900 },
+        "fontStyle": { "type": "string" },
+        "fontSize": { "type": "number", "exclusiveMinimum": 0 },
+        "lineHeight": { "$ref": "#/definitions/IRLineHeight" },
+        "letterSpacing": { "$ref": "#/definitions/IRLetterSpacing" },
+        "textCase": { "$ref": "#/definitions/IRTextCase" },
+        "textDecoration": { "$ref": "#/definitions/IRTextDecoration" }
+      }
+    },
+
+    "IRVectorWindingRule": {
+      "type": "string",
+      "enum": ["NONZERO", "EVENODD"]
+    },
+    "IRVectorPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windingRule", "data"],
+      "properties": {
+        "windingRule": { "$ref": "#/definitions/IRVectorWindingRule" },
+        "data": { "type": "string" }
+      }
+    },
+    "IRVector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["svgPath", "fillGeometry", "strokeGeometry"],
+      "properties": {
+        "svgPath": { "type": "string" },
+        "fillGeometry": { "type": "array", "items": { "$ref": "#/definitions/IRVectorPath" } },
+        "strokeGeometry": { "type": "array", "items": { "$ref": "#/definitions/IRVectorPath" } }
+      }
+    },
+
+    "IRImageRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["imageHash", "scaleMode"],
+      "properties": {
+        "imageHash": { "type": "string" },
+        "url": { "type": "string" },
+        "bytes": { "type": "string", "contentEncoding": "base64" },
+        "scaleMode": { "$ref": "#/definitions/IRImageScaleMode" }
+      }
+    },
+
+    "IRAssetType": {
+      "type": "string",
+      "enum": ["PNG", "SVG", "WEBP", "KTX2", "FONT"]
+    },
+    "IRAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hash", "type", "mimeType"],
+      "properties": {
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex-encoded SHA-256 digest of the asset's binary content."
+        },
+        "type": { "$ref": "#/definitions/IRAssetType" },
+        "url": { "type": "string" },
+        "localPath": { "type": "string" },
+        "width": { "type": "number", "minimum": 0 },
+        "height": { "type": "number", "minimum": 0 },
+        "mimeType": { "type": "string" }
+      }
+    },
+
+    "IRConstraintValue": {
+      "type": "string",
+      "enum": ["MIN", "CENTER", "MAX", "STRETCH", "SCALE"]
+    },
+    "IRConstraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["horizontal", "vertical"],
+      "properties": {
+        "horizontal": { "$ref": "#/definitions/IRConstraintValue" },
+        "vertical": { "$ref": "#/definitions/IRConstraintValue" }
+      }
+    },
+
+    "IRNodeType": {
+      "type": "string",
+      "enum": [
+        "FRAME",
+        "GROUP",
+        "TEXT",
+        "VECTOR",
+        "RECTANGLE",
+        "IMAGE",
+        "COMPONENT",
+        "INSTANCE"
+      ]
+    },
+    "IRNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type",
+        "visible",
+        "locked",
+        "opacity",
+        "children",
+        "layout",
+        "style",
+        "constraints"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "$ref": "#/definitions/IRNodeType" },
+        "visible": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/IRNode" }
+        },
+        "layout": { "$ref": "#/definitions/IRLayout" },
+        "style": { "$ref": "#/definitions/IRStyle" },
+        "text": { "$ref": "#/definitions/IRText" },
+        "vector": { "$ref": "#/definitions/IRVector" },
+        "image": { "$ref": "#/definitions/IRImageRef" },
+        "componentKey": { "type": "string" },
+        "variantProperties": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "constraints": { "$ref": "#/definitions/IRConstraints" }
+      }
+    },
+
+    "IRDesignTokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["colors", "typography", "spacing", "radii"],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/definitions/IRColor" }
+        },
+        "typography": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/definitions/IRTextStyleToken" }
+        },
+        "spacing": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        },
+        "radii": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        }
+      }
+    },
+
+    "IRDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "documentId",
+        "name",
+        "lastModified",
+        "root",
+        "tokens",
+        "assets"
+      ],
+      "properties": {
+        "schemaVersion": { "const": "1.0.0" },
+        "documentId": { "type": "string" },
+        "name": { "type": "string" },
+        "lastModified": {
+          "type": "number",
+          "description": "Epoch milliseconds of the last modification."
+        },
+        "root": { "$ref": "#/definitions/IRNode" },
+        "tokens": { "$ref": "#/definitions/IRDesignTokens" },
+        "assets": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/IRAsset" }
+        }
+      }
+    },
+
+    "JsonPatchOp": {
+      "type": "string",
+      "enum": ["add", "remove", "replace", "move", "copy", "test"]
+    },
+    "JsonPatchOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "path"],
+      "properties": {
+        "op": { "$ref": "#/definitions/JsonPatchOp" },
+        "path": { "type": "string" },
+        "from": { "type": "string" },
+        "value": {}
+      }
+    },
+
+    "BridgeClientType": {
+      "type": "string",
+      "enum": ["PLUGIN", "ENGINE"]
+    },
+    "BridgeMessageBase": {
+      "type": "object",
+      "required": ["id", "timestamp"],
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" }
+      }
+    },
+    "FullSyncMessage": {
+      "allOf": [
+        { "$ref": "#/definitions/BridgeMessageBase" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "id", "timestamp", "document"],
+          "properties": {
+            "type": { "const": "FULL_SYNC" },
+            "id": { "type": "string" },
+            "timestamp": { "type": "number" },
+            "document": { "$ref": "#/definitions/IRDocument" }
+          }
+        }
+      ]
+    },
+    "PatchMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp", "documentId", "baseVersion", "patches"],
+      "properties": {
+        "type": { "const": "PATCH" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "documentId": { "type": "string" },
+        "baseVersion": { "type": "number" },
+        "patches": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/JsonPatchOperation" }
+        }
+      }
+    },
+    "AssetMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp", "asset"],
+      "properties": {
+        "type": { "const": "ASSET" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "asset": { "$ref": "#/definitions/IRAsset" },
+        "dataBase64": { "type": "string", "contentEncoding": "base64" }
+      }
+    },
+    "HelloMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp", "clientType", "clientName", "protocolVersion"],
+      "properties": {
+        "type": { "const": "HELLO" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "clientType": { "$ref": "#/definitions/BridgeClientType" },
+        "clientName": { "type": "string" },
+        "protocolVersion": { "type": "string" }
+      }
+    },
+    "AckMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp", "messageId", "ok"],
+      "properties": {
+        "type": { "const": "ACK" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "messageId": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "PingMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp"],
+      "properties": {
+        "type": { "const": "PING" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" }
+      }
+    },
+    "PongMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "timestamp"],
+      "properties": {
+        "type": { "const": "PONG" },
+        "id": { "type": "string" },
+        "timestamp": { "type": "number" }
+      }
+    },
+    "BridgeMessage": {
+      "discriminator": { "propertyName": "type" },
+      "oneOf": [
+        { "$ref": "#/definitions/FullSyncMessage" },
+        { "$ref": "#/definitions/PatchMessage" },
+        { "$ref": "#/definitions/AssetMessage" },
+        { "$ref": "#/definitions/HelloMessage" },
+        { "$ref": "#/definitions/AckMessage" },
+        { "$ref": "#/definitions/PingMessage" },
+        { "$ref": "#/definitions/PongMessage" }
+      ]
+    }
+  }
+}

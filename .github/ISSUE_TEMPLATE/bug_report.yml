@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a defect in any FigmaBridge module
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected module
+      options:
+        - figmabridge-core
+        - figmabridge-plugin
+        - figmabridge-daemon
+        - figmabridge-engine-unity
+        - docs / meta
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps or a minimal Figma file / IR JSON that triggers the issue.
+      placeholder: |
+        1. Start daemon with ...
+        2. Run plugin on a frame with ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Daemon output (FIGMABRIDGE_LOG=json helps), Unity console errors, or plugin panel log.
+      render: text
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - OS: macOS 14 / Windows 11 / Ubuntu 24.04
+        - Node: v20.x
+        - Figma: desktop app / browser
+        - Unity: 2022.3.x
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues for duplicates
+          required: true
+        - label: I can reproduce this on the latest main branch
+          required: false

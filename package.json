@@ -1,0 +1,33 @@
+{
+  "name": "figmabridge",
+  "version": "1.0.0",
+  "description": "Figma-to-Engine UI Pipeline Engine: bridges Figma Auto-Layout files with Unity UI Toolkit, Unreal UMG, and Godot 4 via WebSocket hot-reload and an IR layout compiler.",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "figmabridge-core",
+    "figmabridge-plugin",
+    "figmabridge-daemon"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build:core": "npm run build -w figmabridge-core",
+    "build:plugin": "npm run build -w figmabridge-plugin",
+    "build:daemon": "npm run build -w figmabridge-daemon",
+    "start:daemon": "npm run start -w figmabridge-daemon"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "figma",
+    "unity",
+    "unreal-engine",
+    "godot",
+    "ui-toolkit",
+    "umg",
+    "hot-reload",
+    "websocket",
+    "design-tokens"
+  ]
+}

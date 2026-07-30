@@ -1,0 +1,19 @@
+{
+  "name": "dev.figmabridge.unity",
+  "displayName": "FigmaBridge Engine Receiver",
+  "version": "1.0.0",
+  "unity": "2022.3",
+  "description": "Runtime and editor package that receives FigmaBridge IR documents over a local WebSocket connection and renders them as live UI Toolkit (UIElements) visual trees, with hot-reload diffing, asset streaming, and an editor connection window.",
+  "keywords": [
+    "figma",
+    "ui-toolkit",
+    "uielements",
+    "design-to-code",
+    "hot-reload"
+  ],
+  "author": {
+    "name": "FigmaBridge"
+  },
+  "license": "MIT",
+  "dependencies": {}
+}

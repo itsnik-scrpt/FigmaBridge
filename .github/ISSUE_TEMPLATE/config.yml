@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & discussions
+    url: https://github.com/itsnik-scrpt/FigmaBridge/discussions
+    about: Ask questions, share workflows, and show what you built — please use Discussions instead of issues.
+  - name: Roadmap
+    url: https://github.com/itsnik-scrpt/FigmaBridge/blob/main/ROADMAP.md
+    about: Check planned work before opening a feature request.

@@ -1,0 +1,20 @@
+{
+  "name": "figmabridge-core",
+  "version": "1.0.0",
+  "description": "Core IR schema, validation, diffing, and protocol utilities for the FigmaBridge Figma-to-game-engine UI pipeline.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "FigmaBridgeIR.v1.json"
+  ],
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0"
+  }
+}

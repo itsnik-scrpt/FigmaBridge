@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    name: TypeScript build & typecheck (core, plugin, daemon)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm install
+
+      - name: Build figmabridge-core
+        run: npm run build -w figmabridge-core
+
+      - name: Typecheck figmabridge-plugin
+        run: npx tsc --noEmit -p figmabridge-plugin/tsconfig.json
+
+      - name: Typecheck figmabridge-daemon
+        run: npx tsc --noEmit -p figmabridge-daemon/tsconfig.json
+
+      - name: Run core smoke tests
+        run: node figmabridge-core/smoke_test.js
+
+      - name: Bundle Figma plugin (esbuild)
+        run: npm run build -w figmabridge-plugin
+
+  zero-stub:
+    name: Zero-stub policy check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan for forbidden stub markers
+        run: |
+          ! grep -rn -E "TODO:|FIXME:|NotImplementedException|throw new Error\(.not implemented" \
+            --include="*.ts" --include="*.cs" --include="*.js" \
+            figmabridge-core/src figmabridge-plugin/src figmabridge-daemon/src \
+            figmabridge-engine-unity/FigmaBridge
+
+  json-schema:
+    name: Validate JSON manifests & IR schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse all JSON files
+        run: |
+          set -e
+          for f in $(find . -name "*.json" -not -path "./node_modules/*" -not -path "*/dist/*"); do
+            node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" || { echo "Invalid JSON: $f"; exit 1; }
+          done
+          echo "All JSON files valid"

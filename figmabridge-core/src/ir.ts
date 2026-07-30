@@ -1,0 +1,504 @@
+/**
+ * FigmaBridge Intermediate Representation (IR) v1
+ * ------------------------------------------------
+ * Complete TypeScript interface definitions describing the FigmaBridge IR
+ * schema used to transport Figma document structure to game-engine UI
+ * runtimes (Unity, Unreal, Godot, custom engines) over the FigmaBridge
+ * WebSocket protocol.
+ *
+ * This file is the single source of truth for the shape of the IR. The
+ * zod schemas in `validate.ts` and the JSON Schema in
+ * `FigmaBridgeIR.v1.json` must mirror these types exactly.
+ */
+
+// ---------------------------------------------------------------------------
+// Primitive / shared types
+// ---------------------------------------------------------------------------
+
+/** RGBA color with each channel expressed as a float in the range [0, 1]. */
+export interface IRColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+/** Sizing mode for a single axis (width or height) of a node's layout box. */
+export type IRDimensionMode = "FIXED" | "HUG_CONTENT" | "FILL_CONTAINER";
+
+/** A single-axis dimension: how it is sized, and its resolved value. */
+export interface IRDimension {
+  mode: IRDimensionMode;
+  value: number;
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+export type IRLayoutMode = "NONE" | "HORIZONTAL" | "VERTICAL";
+
+export type IRPrimaryAxisAlign = "START" | "CENTER" | "END" | "SPACE_BETWEEN";
+
+export type IRCounterAxisAlign = "START" | "CENTER" | "END" | "STRETCH";
+
+export type IRAxisSizingMode = "FIXED" | "HUG_CONTENT" | "FILL_CONTAINER";
+
+export type IRLayoutWrap = "NO_WRAP" | "WRAP";
+
+export interface IRPadding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface IRLayout {
+  mode: IRLayoutMode;
+  primaryAxisAlign: IRPrimaryAxisAlign;
+  counterAxisAlign: IRCounterAxisAlign;
+  primaryAxisSizing: IRAxisSizingMode;
+  counterAxisSizing: IRAxisSizingMode;
+  width: IRDimension;
+  height: IRDimension;
+  padding: IRPadding;
+  itemSpacing: number;
+  /** Spacing between wrapped lines on the counter axis. Only relevant when layoutWrap is "WRAP". */
+  counterAxisSpacing?: number;
+  layoutWrap: IRLayoutWrap;
+}
+
+// ---------------------------------------------------------------------------
+// Paint / fills / strokes
+// ---------------------------------------------------------------------------
+
+export type IRPaintType =
+  | "SOLID"
+  | "GRADIENT_LINEAR"
+  | "GRADIENT_RADIAL"
+  | "IMAGE";
+
+export interface IRGradientStop {
+  position: number;
+  color: IRColor;
+}
+
+export interface IRSolidPaint {
+  type: "SOLID";
+  color: IRColor;
+  opacity?: number;
+  visible?: boolean;
+}
+
+/**
+ * A 2x3 affine transform matrix flattened row-major as a 6-tuple:
+ * [a, b, c, d, tx, ty], matching Figma's gradient transform representation.
+ */
+export type IRGradientTransform = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number
+];
+
+export interface IRGradientLinearPaint {
+  type: "GRADIENT_LINEAR";
+  gradientStops: IRGradientStop[];
+  gradientTransform: IRGradientTransform;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export interface IRGradientRadialPaint {
+  type: "GRADIENT_RADIAL";
+  gradientStops: IRGradientStop[];
+  gradientTransform: IRGradientTransform;
+  opacity?: number;
+  visible?: boolean;
+}
+
+export type IRImageScaleMode = "FILL" | "FIT" | "TILE" | "STRETCH";
+
+export interface IRImagePaint {
+  type: "IMAGE";
+  imageHash: string;
+  scaleMode: IRImageScaleMode;
+  opacity?: number;
+  visible?: boolean;
+}
+
+/** Discriminated union of all supported paint (fill/stroke) types. */
+export type IRPaint =
+  | IRSolidPaint
+  | IRGradientLinearPaint
+  | IRGradientRadialPaint
+  | IRImagePaint;
+
+// ---------------------------------------------------------------------------
+// Effects
+// ---------------------------------------------------------------------------
+
+export type IREffectType =
+  | "DROP_SHADOW"
+  | "INNER_SHADOW"
+  | "LAYER_BLUR"
+  | "BACKGROUND_BLUR";
+
+export interface IREffectOffset {
+  x: number;
+  y: number;
+}
+
+export interface IRDropShadowEffect {
+  type: "DROP_SHADOW";
+  color: IRColor;
+  offset: IREffectOffset;
+  radius: number;
+  spread: number;
+  visible: boolean;
+}
+
+export interface IRInnerShadowEffect {
+  type: "INNER_SHADOW";
+  color: IRColor;
+  offset: IREffectOffset;
+  radius: number;
+  spread: number;
+  visible: boolean;
+}
+
+export interface IRLayerBlurEffect {
+  type: "LAYER_BLUR";
+  radius: number;
+  visible: boolean;
+}
+
+export interface IRBackgroundBlurEffect {
+  type: "BACKGROUND_BLUR";
+  radius: number;
+  visible: boolean;
+}
+
+/** Discriminated union of all supported visual effect types. */
+export type IREffect =
+  | IRDropShadowEffect
+  | IRInnerShadowEffect
+  | IRLayerBlurEffect
+  | IRBackgroundBlurEffect;
+
+// ---------------------------------------------------------------------------
+// Style
+// ---------------------------------------------------------------------------
+
+export type IRStrokeAlign = "INSIDE" | "CENTER" | "OUTSIDE";
+
+/** Figma blend modes, expressed as a string union. */
+export type IRBlendMode =
+  | "NORMAL"
+  | "DARKEN"
+  | "MULTIPLY"
+  | "COLOR_BURN"
+  | "LIGHTEN"
+  | "SCREEN"
+  | "COLOR_DODGE"
+  | "OVERLAY"
+  | "SOFT_LIGHT"
+  | "HARD_LIGHT"
+  | "DIFFERENCE"
+  | "EXCLUSION"
+  | "HUE"
+  | "SATURATION"
+  | "COLOR"
+  | "LUMINOSITY";
+
+export interface IRCornerRadiusPerCorner {
+  topLeft: number;
+  topRight: number;
+  bottomRight: number;
+  bottomLeft: number;
+}
+
+export interface IRStyle {
+  fills: IRPaint[];
+  strokes: IRPaint[];
+  strokeWeight: number;
+  strokeAlign: IRStrokeAlign;
+  cornerRadius: number | IRCornerRadiusPerCorner;
+  effects: IREffect[];
+  blendMode: IRBlendMode;
+  opacity: number;
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+export type IRLineHeightUnit = "PIXELS" | "PERCENT" | "AUTO";
+
+export interface IRLineHeight {
+  unit: IRLineHeightUnit;
+  /** Required for PIXELS and PERCENT units; omitted (or ignored) for AUTO. */
+  value?: number;
+}
+
+export type IRLetterSpacingUnit = "PIXELS" | "PERCENT";
+
+export interface IRLetterSpacing {
+  unit: IRLetterSpacingUnit;
+  value: number;
+}
+
+export type IRTextAlignHorizontal = "LEFT" | "CENTER" | "RIGHT" | "JUSTIFIED";
+
+export type IRTextAlignVertical = "TOP" | "CENTER" | "BOTTOM";
+
+export type IRTextAutoResize =
+  | "NONE"
+  | "WIDTH_AND_HEIGHT"
+  | "HEIGHT"
+  | "TRUNCATE";
+
+export type IRTextDecoration = "NONE" | "UNDERLINE" | "STRIKETHROUGH";
+
+export type IRTextCase = "ORIGINAL" | "UPPER" | "LOWER" | "TITLE";
+
+export interface IRText {
+  characters: string;
+  fontFamily: string;
+  /** Numeric font weight, e.g. 100 (Thin) through 900 (Black). */
+  fontWeight: number;
+  fontStyle: string;
+  fontSize: number;
+  lineHeight: IRLineHeight;
+  letterSpacing: IRLetterSpacing;
+  textAlignHorizontal: IRTextAlignHorizontal;
+  textAlignVertical: IRTextAlignVertical;
+  textAutoResize: IRTextAutoResize;
+  textDecoration: IRTextDecoration;
+  textCase: IRTextCase;
+  fills: IRPaint[];
+}
+
+/** Reduced text-style token subset used inside IRDesignTokens.typography. */
+export interface IRTextStyleToken {
+  fontFamily: string;
+  fontWeight: number;
+  fontStyle: string;
+  fontSize: number;
+  lineHeight: IRLineHeight;
+  letterSpacing: IRLetterSpacing;
+  textCase: IRTextCase;
+  textDecoration: IRTextDecoration;
+}
+
+// ---------------------------------------------------------------------------
+// Vector
+// ---------------------------------------------------------------------------
+
+export type IRVectorWindingRule = "NONZERO" | "EVENODD";
+
+export interface IRVectorPath {
+  windingRule: IRVectorWindingRule;
+  /** SVG-style path data string, e.g. "M0 0L10 0L10 10Z". */
+  data: string;
+}
+
+export interface IRVector {
+  /** Flattened single SVG path string representing the full vector outline. */
+  svgPath: string;
+  fillGeometry: IRVectorPath[];
+  strokeGeometry: IRVectorPath[];
+}
+
+// ---------------------------------------------------------------------------
+// Image
+// ---------------------------------------------------------------------------
+
+export interface IRImageRef {
+  imageHash: string;
+  url?: string;
+  /** Base64-encoded raw image bytes, used for inline/offline transport. */
+  bytes?: string;
+  scaleMode: IRImageScaleMode;
+}
+
+// ---------------------------------------------------------------------------
+// Assets
+// ---------------------------------------------------------------------------
+
+export type IRAssetType = "PNG" | "SVG" | "WEBP" | "KTX2" | "FONT";
+
+export interface IRAsset {
+  /** Lowercase hex-encoded SHA-256 digest of the asset's binary content. */
+  hash: string;
+  type: IRAssetType;
+  url?: string;
+  localPath?: string;
+  width?: number;
+  height?: number;
+  mimeType: string;
+}
+
+// ---------------------------------------------------------------------------
+// Constraints
+// ---------------------------------------------------------------------------
+
+export type IRConstraintValue = "MIN" | "CENTER" | "MAX" | "STRETCH" | "SCALE";
+
+export interface IRConstraints {
+  horizontal: IRConstraintValue;
+  vertical: IRConstraintValue;
+}
+
+// ---------------------------------------------------------------------------
+// Node
+// ---------------------------------------------------------------------------
+
+export type IRNodeType =
+  | "FRAME"
+  | "GROUP"
+  | "TEXT"
+  | "VECTOR"
+  | "RECTANGLE"
+  | "IMAGE"
+  | "COMPONENT"
+  | "INSTANCE";
+
+export interface IRNode {
+  id: string;
+  name: string;
+  type: IRNodeType;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  children: IRNode[];
+  layout: IRLayout;
+  style: IRStyle;
+  /** Present when type === "TEXT". */
+  text?: IRText;
+  /** Present when type === "VECTOR". */
+  vector?: IRVector;
+  /** Present when type === "IMAGE". */
+  image?: IRImageRef;
+  /** Present when type === "COMPONENT" or "INSTANCE"; identifies the source component. */
+  componentKey?: string;
+  /** Present when type === "INSTANCE"; the resolved variant property map. */
+  variantProperties?: Record<string, string>;
+  constraints: IRConstraints;
+}
+
+// ---------------------------------------------------------------------------
+// Design tokens
+// ---------------------------------------------------------------------------
+
+export interface IRDesignTokens {
+  colors: Record<string, IRColor>;
+  typography: Record<string, IRTextStyleToken>;
+  spacing: Record<string, number>;
+  radii: Record<string, number>;
+}
+
+// ---------------------------------------------------------------------------
+// Document
+// ---------------------------------------------------------------------------
+
+export interface IRDocument {
+  schemaVersion: "1.0.0";
+  documentId: string;
+  name: string;
+  /** Epoch milliseconds of the last modification. */
+  lastModified: number;
+  root: IRNode;
+  tokens: IRDesignTokens;
+  assets: IRAsset[];
+}
+
+// ---------------------------------------------------------------------------
+// JSON Patch (RFC 6902)
+// ---------------------------------------------------------------------------
+
+export type JsonPatchOp =
+  | "add"
+  | "remove"
+  | "replace"
+  | "move"
+  | "copy"
+  | "test";
+
+export interface JsonPatchOperation {
+  op: JsonPatchOp;
+  path: string;
+  /** Required for "move" and "copy" operations. */
+  from?: string;
+  /** Required for "add", "replace", and "test" operations. */
+  value?: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket protocol message envelope
+// ---------------------------------------------------------------------------
+
+export type BridgeClientType = "PLUGIN" | "ENGINE";
+
+interface IRBridgeMessageBase {
+  /** UUID v4 string uniquely identifying this message. */
+  id: string;
+  /** Epoch milliseconds when the message was created. */
+  timestamp: number;
+}
+
+export interface FullSyncMessage extends IRBridgeMessageBase {
+  type: "FULL_SYNC";
+  document: IRDocument;
+}
+
+export interface PatchMessage extends IRBridgeMessageBase {
+  type: "PATCH";
+  documentId: string;
+  /** Monotonically increasing version number the patch set is based on. */
+  baseVersion: number;
+  patches: JsonPatchOperation[];
+}
+
+export interface AssetMessage extends IRBridgeMessageBase {
+  type: "ASSET";
+  asset: IRAsset;
+  /** Base64-encoded binary payload of the asset, when transported inline. */
+  dataBase64?: string;
+}
+
+export interface HelloMessage extends IRBridgeMessageBase {
+  type: "HELLO";
+  clientType: BridgeClientType;
+  clientName: string;
+  protocolVersion: string;
+}
+
+export interface AckMessage extends IRBridgeMessageBase {
+  type: "ACK";
+  messageId: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface PingMessage extends IRBridgeMessageBase {
+  type: "PING";
+}
+
+export interface PongMessage extends IRBridgeMessageBase {
+  type: "PONG";
+}
+
+/** Discriminated union of every message that may cross the FigmaBridge WebSocket wire. */
+export type BridgeMessage =
+  | FullSyncMessage
+  | PatchMessage
+  | AssetMessage
+  | HelloMessage
+  | AckMessage
+  | PingMessage
+  | PongMessage;
+
+export type BridgeMessageType = BridgeMessage["type"];

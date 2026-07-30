@@ -1,0 +1,43 @@
+name: Feature Request
+description: Propose a new capability or engine target
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: Module / area
+      options:
+        - figmabridge-core (IR schema / protocol)
+        - figmabridge-plugin
+        - figmabridge-daemon
+        - figmabridge-engine-unity
+        - new engine receiver (Unreal / Godot / other)
+        - docs / tooling
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow pain or gap. Concrete design-to-engine scenarios help most.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work? If it changes the IR schema or wire protocol, note the versioning impact (see docs/ir-schema.md).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: roadmap
+    attributes:
+      label: Alignment
+      options:
+        - label: I checked ROADMAP.md and this is not already planned (or I'm expanding a planned item)
+          required: false

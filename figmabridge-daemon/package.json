@@ -1,0 +1,32 @@
+{
+  "name": "figmabridge-daemon",
+  "version": "1.0.0",
+  "description": "Local WebSocket daemon that bridges the FigmaBridge Figma plugin to game-engine UI runtimes: routes FULL_SYNC/PATCH/ASSET messages, caches and converts assets, and computes JSON patches between IR document versions.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "figmabridge-daemon": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc && node dist/index.js"
+  },
+  "dependencies": {
+    "chokidar": "^3.6.0",
+    "sharp": "^0.33.4",
+    "ws": "^8.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/ws": "^8.5.10",
+    "typescript": "^5.4.5"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
