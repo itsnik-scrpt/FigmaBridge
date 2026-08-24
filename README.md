@@ -3,6 +3,8 @@
 [![CI](https://github.com/itsnik-scrpt/FigmaBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/itsnik-scrpt/FigmaBridge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![IR Schema](https://img.shields.io/badge/IR%20Schema-v1.0.0-blue)](figmabridge-core/FigmaBridgeIR.v1.json)
+[![Stars](https://img.shields.io/github/stars/itsnik-scrpt/FigmaBridge?logo=github)](https://github.com/itsnik-scrpt/FigmaBridge/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/itsnik-scrpt/FigmaBridge)](https://github.com/itsnik-scrpt/FigmaBridge/commits/main)
 
 **Figma-to-Engine UI Pipeline Engine** — bridges Figma Auto-Layout design files directly with native game engines (Unity UI Toolkit, with Unreal UMG and Godot 4 receivers on the same IR protocol) via real-time WebSocket hot-reloading and an Intermediate Representation (IR) layout compiler.
 
