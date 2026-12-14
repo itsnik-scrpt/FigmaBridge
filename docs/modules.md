@@ -17,7 +17,7 @@ figmabridge-core/
 ├── FigmaBridgeIR.v1.json   # JSON Schema (draft 2020-12), canonical
 ├── package.json            # dep: zod
 ├── tsconfig.json           # strict, ES2020, commonjs, declarations
-├── vitest.config.ts        # test runner + coverage thresholds
+├── vitest.config.mts        # test runner + coverage thresholds
 ├── test/                   # vitest suite (diff, validators, protocol)
 └── src/
     ├── ir.ts               # all IR interfaces + message envelopes
@@ -107,7 +107,7 @@ the protocol handshake.
 figmabridge-daemon/
 ├── package.json            # deps: ws, chokidar, sharp(optional)
 ├── tsconfig.json           # strict, ES2020, commonjs
-├── vitest.config.ts        # test runner
+├── vitest.config.mts        # test runner
 ├── test/                   # vitest suite (integration + unit)
 └── src/
     ├── index.ts            # CLI entry: config, banner, fatal/non-fatal error policy
