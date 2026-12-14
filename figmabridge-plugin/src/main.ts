@@ -5,7 +5,7 @@
  *  - Showing the plugin UI (dist/ui.html, bundled separately by build.js).
  *  - Performing the initial full extraction (selection if present, else the
  *    current page) and posting it to the UI.
- *  - Watching for document/page/selection changes and re-syncing with
+ *  - Watching the current page, the selection and local styles, re-syncing with
  *    debouncing so rapid edits don't flood the bridge server.
  *  - Handling messages from the UI (manual re-sync request, close).
  *
@@ -157,12 +157,11 @@ function scheduleDocumentChangeExtraction(): void {
   }
   documentChangeTimer = setTimeout(() => {
     documentChangeTimer = null;
-    // Re-extract the full current page for correctness: a documentchange
-    // event can touch arbitrary nested nodes, and recomputing full-page IR
-    // is the only way to guarantee consistency without a much more complex
-    // incremental-diff pipeline.
-    runExtractionAndNotify("documentchange").catch((err) => {
-      reportError("Unhandled error during documentchange extraction", err);
+    // Re-extract the whole root for correctness: one change event can
+    // touch arbitrary nested nodes, and the daemon turns consecutive
+    // snapshots into minimal patches anyway.
+    runExtractionAndNotify("edit").catch((err) => {
+      reportError("Unhandled error during extraction after an edit", err);
     });
   }, DOCUMENT_CHANGE_DEBOUNCE_MS);
 }
@@ -183,22 +182,47 @@ function scheduleSelectionOrPageChangeExtraction(reason: string): void {
 // Event wiring
 // ---------------------------------------------------------------------------
 
-function registerFigmaEventHandlers(): void {
+/** The page whose "nodechange" events are currently being listened to. */
+let watchedPage: PageNode | null = null;
+
+function onNodeChange(): void {
   try {
-    figma.on("documentchange", () => {
-      try {
-        scheduleDocumentChangeExtraction();
-      } catch (err) {
-        reportError("documentchange handler failed", err);
-      }
-    });
+    scheduleDocumentChangeExtraction();
   } catch (err) {
-    reportError("Failed to register documentchange listener", err);
+    reportError("nodechange handler failed", err);
   }
+}
+
+/**
+ * Listens for edits on the current page. The plugin declares
+ * `documentAccess: "dynamic-page"`, under which the document-wide
+ * "documentchange" event would require loading every page of the file
+ * first; the page-scoped "nodechange" event does not, and the current page
+ * is all this plugin ever syncs.
+ */
+function watchCurrentPage(): void {
+  try {
+    if (watchedPage) {
+      try {
+        watchedPage.off("nodechange", onNodeChange);
+      } catch {
+        // The previous page may have been deleted; nothing to detach from.
+      }
+    }
+    watchedPage = figma.currentPage;
+    watchedPage.on("nodechange", onNodeChange);
+  } catch (err) {
+    reportError("Failed to watch the current page for changes", err);
+  }
+}
+
+function registerFigmaEventHandlers(): void {
+  watchCurrentPage();
 
   try {
     figma.on("currentpagechange", () => {
       try {
+        watchCurrentPage();
         scheduleSelectionOrPageChangeExtraction("currentpagechange");
       } catch (err) {
         reportError("currentpagechange handler failed", err);
@@ -218,6 +242,19 @@ function registerFigmaEventHandlers(): void {
     });
   } catch (err) {
     reportError("Failed to register selectionchange listener", err);
+  }
+
+  try {
+    // Local styles feed the design tokens; re-sync when they change.
+    figma.on("stylechange", () => {
+      try {
+        scheduleDocumentChangeExtraction();
+      } catch (err) {
+        reportError("stylechange handler failed", err);
+      }
+    });
+  } catch (err) {
+    reportError("Failed to register stylechange listener", err);
   }
 }
 

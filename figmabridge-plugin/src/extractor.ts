@@ -897,6 +897,11 @@ export async function extractDocument(root: BaseNode): Promise<ExtractionResult>
 
   if (!irRoot) {
     const page = root.type === "PAGE" ? (root as PageNode) : figma.currentPage;
+    // Under documentAccess "dynamic-page", a page's children are only
+    // available once the page has been loaded.
+    if (typeof page.loadAsync === "function") {
+      await page.loadAsync();
+    }
     const children: IRNode[] = [];
     for (const child of page.children) {
       try {
