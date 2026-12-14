@@ -16,7 +16,9 @@
     "build:daemon": "npm run build -w figmabridge-daemon",
     "start:daemon": "npm run start -w figmabridge-daemon",
     "test": "npm run test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "sync:ir-types": "node scripts/sync-ir-types.js",
+    "check:ir-types": "node scripts/sync-ir-types.js --check"
   },
   "engines": {
     "node": ">=18.0.0"
