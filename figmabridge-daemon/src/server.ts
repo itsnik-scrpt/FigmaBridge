@@ -52,7 +52,7 @@ interface ConnectionState {
   isAlive: boolean;
   missedPongs: number;
   helloReceived: boolean;
-  handshakeTimer: NodeJS.Timeout | null;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
   remoteAddress: string;
 }
 
@@ -80,7 +80,7 @@ function rawDataToUtf8String(data: RawData, _isBinary: boolean): string {
 export class BridgeDaemonServer {
   private wss: WebSocketServer | null = null;
   private httpServer: http.Server | null = null;
-  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly connections: Map<string, ConnectionState> = new Map();
   private readonly log: Logger;
   private shuttingDown = false;
@@ -328,7 +328,7 @@ export class BridgeDaemonServer {
   }
 
   private startHeartbeat(): void {
-    this.heartbeatTimer = setInterval(() => {
+    const timer = setInterval(() => {
       for (const state of this.connections.values()) {
         if (!state.isAlive) {
           state.missedPongs += 1;
@@ -352,9 +352,9 @@ export class BridgeDaemonServer {
       }
     }, this.config.heartbeatIntervalMs);
 
-    if (typeof this.heartbeatTimer.unref === "function") {
-      this.heartbeatTimer.unref();
-    }
+    this.heartbeatTimer = timer;
+    // The heartbeat alone should not keep the process alive.
+    (timer as { unref?: () => void }).unref?.();
   }
 
   private clearHandshakeTimer(state: ConnectionState): void {
