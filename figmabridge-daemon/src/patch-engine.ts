@@ -81,7 +81,7 @@ export class PatchEngine {
 
     let updated: IRDocument;
     try {
-      updated = applyJsonPatch(existing.document, patches);
+      updated = applyJsonPatch(existing.document, patches) as IRDocument;
     } catch (err) {
       throw new Error(
         `PatchEngine.apply: failed to apply patch for documentId '${documentId}': ${

@@ -27,8 +27,8 @@ jobs:
       - name: Install workspace dependencies
         run: npm install
 
-      - name: Check the plugin's IR types match core
-        run: npm run check:ir-types
+      - name: Check vendored copies of core match
+        run: npm run check:vendored
 
       - name: Build figmabridge-core
         run: npm run build -w figmabridge-core

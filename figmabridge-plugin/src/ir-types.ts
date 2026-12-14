@@ -1,6 +1,6 @@
 // GENERATED FILE - DO NOT EDIT.
-// Copied from figmabridge-core/src/ir.ts by scripts/sync-ir-types.js.
-// Edit the core file, then run `npm run sync:ir-types`.
+// Copied from figmabridge-core/src/ir.ts by scripts/sync-vendored.js.
+// Edit the core file, then run `npm run sync:vendored`.
 
 /**
  * FigmaBridge Intermediate Representation (IR) v1

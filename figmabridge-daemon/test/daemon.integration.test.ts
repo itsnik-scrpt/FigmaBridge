@@ -309,7 +309,12 @@ describe("FULL_SYNC to PATCH conversion", () => {
     expect(derived.baseVersion).toBe(1);
     expect(derived.id).toMatch(UUID);
     expect(derived.id).not.toBe(secondSync.id);
-    expect(derived.patches).toContainEqual({ op: "replace", path: "/name", value: "Renamed" });
+    // A nested edit is expressed as one small op, not a re-send of its parent.
+    expect(derived.patches).toEqual([
+      { op: "replace", path: "/name", value: "Renamed" },
+      { op: "replace", path: "/root/children/0/opacity", value: 0.5 },
+      { op: "add", path: "/root/children/2", value: makeNode("1:3", "Footer") },
+    ]);
     // The patch must be smaller than the document it replaces, and exact.
     expect(JSON.stringify(derived.patches).length).toBeLessThan(JSON.stringify(v2).length);
     expect(applyJsonPatch(v1, derived.patches)).toEqual(v2);
@@ -340,7 +345,7 @@ describe("FULL_SYNC to PATCH conversion", () => {
 
       const derived = await engine.next("PATCH");
       expect(derived.baseVersion).toBe(version);
-      engineCopy = applyJsonPatch(engineCopy, derived.patches);
+      engineCopy = applyJsonPatch(engineCopy, derived.patches) as IRDocument;
       expect(engineCopy).toEqual(current);
     }
     await flush(plugin, engine);

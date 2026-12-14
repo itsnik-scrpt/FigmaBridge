@@ -105,7 +105,7 @@ The plugin always sends a full snapshot; the daemon diffs it against the previou
 ```bash
 npm test             # all suites: core, daemon, plugin
 npm run typecheck    # sources and tests
-npm run check:ir-types   # the plugin's IR types must match figmabridge-core
+npm run check:vendored   # generated copies of core files must be up to date
 ```
 
 | Module | What the tests cover |
