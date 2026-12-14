@@ -48,6 +48,9 @@ jobs:
       - name: Test figmabridge-daemon (vitest, integration)
         run: npm test -w figmabridge-daemon
 
+      - name: Test figmabridge-plugin (vitest)
+        run: npm test -w figmabridge-plugin
+
       - name: Bundle Figma plugin (esbuild)
         run: npm run build -w figmabridge-plugin
 

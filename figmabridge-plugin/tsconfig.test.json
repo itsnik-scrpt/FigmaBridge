@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "@figma/plugin-typings",
+      "node"
+    ],
+    "lib": [
+      "ES2020",
+      "DOM"
+    ],
+    "target": "ES2020"
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.mts"
+  ]
+}
