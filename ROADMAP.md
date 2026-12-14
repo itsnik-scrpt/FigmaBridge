@@ -38,12 +38,31 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done
   *Acceptance: ≥10 fixtures; both TS and C# sides assert identical
   accept/reject outcomes.*
 
-- [ ] **Plugin↔core enum parity test**
-  Guard against vendored-type drift (the `CROP`/`TILE` scaleMode
-  divergence fixed pre-release) with a compile-time + fixture test
-  comparing `figmabridge-plugin/src/ir-types.ts` to
-  `figmabridge-core/src/ir.ts`.
-  *Acceptance: CI fails when vendored enums diverge from canonical core.*
+- [x] **Plugin↔core type parity**
+  `figmabridge-plugin/src/ir-types.ts` (and the daemon's `vendor/diff.ts`)
+  are generated from `figmabridge-core` by `scripts/sync-vendored.js`;
+  `npm run check:vendored` fails CI when a copy is stale. The plugin's
+  extractor is tested against a fake Figma document and its output must
+  validate against the zod schemas and the JSON Schema.
+
+- [x] **Browser preview receiver and demo**
+  The daemon serves a reference receiver at `http://127.0.0.1:4300/` that
+  renders the IR with HTML/CSS and hot-reloads from patches; `npm run demo`
+  drives it with a simulated plugin so the pipeline can be tried without
+  Figma or an engine.
+
+- [ ] **Bring the Unity receiver in line with the canonical IR**
+  The Unity parser still reads some fields differently from
+  `figmabridge-core` (dimension modes, variant properties) and does not
+  use `layout.position` or `/assets/<hash>`. It has not been run against
+  the current daemon.
+  *Acceptance: the conformance fixtures below parse identically in C# and
+  TS; a FULL_SYNC from the demo renders in Unity.*
+
+- [ ] **Automated browser test for the preview**
+  The preview and the plugin panel are verified by hand with Playwright
+  today; add a CI job that loads them against a real daemon.
+  *Acceptance: CI renders the demo document and asserts on the DOM.*
 
 - [ ] **Publish `figmabridge-core` to npm**
   So external engine receivers can `npm install figmabridge-core` instead

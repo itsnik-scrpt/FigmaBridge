@@ -63,15 +63,18 @@ the sandboxed iframe (DOM + WebSocket, no document access).
 ```
 figmabridge-plugin/
 ├── manifest.json           # editorType figma+dev; networkAccess → localhost:4300
-├── build.js                # esbuild bundler (iife, es2017) + ui.html copy
+├── build.js                # esbuild bundler (iife, es2017); inlines ui.ts into ui.html
 ├── package.json            # devDeps: typescript, @figma/plugin-typings, esbuild
 ├── tsconfig.json           # strict, ES2017
 └── src/
-    ├── ir-types.ts         # vendored IR v1 types (kept in lockstep with core)
+    ├── ir-types.ts         # GENERATED copy of core/src/ir.ts (npm run sync:vendored)
     ├── extractor.ts        # SceneNode → IRNode conversion (~1250 lines)
-    ├── ws-client.ts        # BridgeSocketClient reference implementation
+    ├── ws-client.ts        # BridgeSocketClient (HELLO, reconnect, offline queue)
+    ├── ui.ts               # panel logic: sends FULL_SYNC + ASSET messages
+    ├── assets.ts           # image sniffing, SHA-256 identity, hash resolution
+    ├── sha256.ts           # dependency-free SHA-256
     ├── main.ts             # plugin entry: extraction, debounced listeners
-    └── ui.html             # self-contained panel (inline CSS/JS, socket client)
+    └── ui.html             # panel markup + CSS; script inlined at build time
 ```
 
 **Public API (main thread):**
@@ -109,6 +112,7 @@ figmabridge-daemon/
 ├── tsconfig.json           # strict, ES2020, commonjs
 ├── vitest.config.mts        # test runner
 ├── test/                   # vitest suite (integration + unit)
+├── preview/index.html      # browser preview receiver, served at GET /
 └── src/
     ├── index.ts            # CLI entry: config, banner, fatal/non-fatal error policy
     ├── daemon.ts           # createDaemon(): wires cache, patch engine, router, server
@@ -127,7 +131,7 @@ figmabridge-daemon/
 
 | Export | Purpose |
 |---|---|
-| `loadConfig(argv, env): DaemonConfig` | CLI (`--port`, `--cache-dir`, `--no-webp`) + env (`FIGMABRIDGE_PORT`, `FIGMABRIDGE_CACHE_DIR`) with validation; throws `ConfigError` |
+| `loadConfig(argv, env): DaemonConfig` | CLI (`--port`, `--cache-dir`, `--webp`) + env (`FIGMABRIDGE_PORT`, `FIGMABRIDGE_CACHE_DIR`) with validation; throws `ConfigError` |
 | `createDaemon(config, logger?, serverOptions?): Daemon` | Fully wired daemon (`assetCache`, `patchEngine`, `router`, `server`, `start()`, `stop()`) for embedding or tests; `index.ts` is a thin CLI around it |
 | `BridgeDaemonServer` | `ws` server: 5 s HELLO deadline (close 4001), ping/pong heartbeat (terminate after 2 misses), 1009 on oversized payloads, graceful shutdown (1001) |
 | `MessageRouter` | Client registry (plugin vs engine), FULL_SYNC/PATCH/ASSET fan-out, 8 MB `bufferedAmount` backpressure drop |

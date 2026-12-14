@@ -38,7 +38,7 @@ Expected output (banner shows the listen address and cache directory):
 ```
 
 Leave this terminal open. Useful flags: `--port 4301` (port conflict),
-`--no-webp` (skip sharp-based conversion), `FIGMABRIDGE_LOG=json`
+`--webp` (re-encode PNG/JPEG as WebP; off by default), `FIGMABRIDGE_LOG=json`
 (structured logs).
 
 ## Step 3 — Build and install the Figma plugin
