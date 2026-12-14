@@ -528,7 +528,7 @@ function applyReplace(doc: unknown, path: string, value: unknown): unknown {
 }
 
 function applyMove(doc: unknown, operation: JsonPatchOperation): unknown {
-  if (!operation.from) {
+  if (operation.from === undefined) {
     throw new Error(`"move" operation at "${operation.path}" is missing a "from" field`);
   }
   if (operation.path.startsWith(`${operation.from}/`) || operation.path === operation.from) {
@@ -542,7 +542,7 @@ function applyMove(doc: unknown, operation: JsonPatchOperation): unknown {
 }
 
 function applyCopy(doc: unknown, operation: JsonPatchOperation): unknown {
-  if (!operation.from) {
+  if (operation.from === undefined) {
     throw new Error(`"copy" operation at "${operation.path}" is missing a "from" field`);
   }
   const value = getValueAtPointer(doc, operation.from);

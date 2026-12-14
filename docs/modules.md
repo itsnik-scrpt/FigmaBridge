@@ -17,7 +17,8 @@ figmabridge-core/
 ├── FigmaBridgeIR.v1.json   # JSON Schema (draft 2020-12), canonical
 ├── package.json            # dep: zod
 ├── tsconfig.json           # strict, ES2020, commonjs, declarations
-├── smoke_test.js           # runnable verification script
+├── vitest.config.ts        # test runner + coverage thresholds
+├── test/                   # vitest suite (diff, validators, protocol)
 └── src/
     ├── ir.ts               # all IR interfaces + message envelopes
     ├── validate.ts         # zod schemas + validator functions
@@ -42,7 +43,10 @@ figmabridge-core/
 | `createMessageId()` | Dependency-free UUID v4 |
 
 **Build:** `npm run build -w figmabridge-core` → `dist/` with type
-declarations. **Test:** `node figmabridge-core/smoke_test.js`.
+declarations. **Test:** `npm test -w figmabridge-core` (vitest with
+coverage; CI fails below 90% line coverage on `diff.ts` or `validate.ts`).
+Every document and message fixture is checked against both the zod
+validators and `FigmaBridgeIR.v1.json`, so the two cannot drift apart.
 
 **Known limitations:** array diffing is prefix/suffix-based, not minimal
 LCS — patches are correct but occasionally larger than optimal; no JSON
@@ -103,8 +107,11 @@ the protocol handshake.
 figmabridge-daemon/
 ├── package.json            # deps: ws, chokidar, sharp(optional)
 ├── tsconfig.json           # strict, ES2020, commonjs
+├── vitest.config.ts        # test runner
+├── test/                   # vitest suite (integration + unit)
 └── src/
-    ├── index.ts            # entry: wiring, banner, fatal/non-fatal error policy
+    ├── index.ts            # CLI entry: config, banner, fatal/non-fatal error policy
+    ├── daemon.ts           # createDaemon(): wires cache, patch engine, router, server
     ├── config.ts           # CLI + env configuration
     ├── logger.ts           # leveled logger, JSON-lines mode, 200-entry ring
     ├── server.ts           # BridgeDaemonServer (handshake, heartbeat, limits)
@@ -121,6 +128,7 @@ figmabridge-daemon/
 | Export | Purpose |
 |---|---|
 | `loadConfig(argv, env): DaemonConfig` | CLI (`--port`, `--cache-dir`, `--no-webp`) + env (`FIGMABRIDGE_PORT`, `FIGMABRIDGE_CACHE_DIR`) with validation; throws `ConfigError` |
+| `createDaemon(config, logger?, serverOptions?): Daemon` | Fully wired daemon (`assetCache`, `patchEngine`, `router`, `server`, `start()`, `stop()`) for embedding or tests; `index.ts` is a thin CLI around it |
 | `BridgeDaemonServer` | `ws` server: 5 s HELLO deadline (close 4001), ping/pong heartbeat (terminate after 2 misses), 1009 on oversized payloads, graceful shutdown (1001) |
 | `MessageRouter` | Client registry (plugin vs engine), FULL_SYNC/PATCH/ASSET fan-out, 8 MB `bufferedAmount` backpressure drop |
 | `PatchEngine` | `computeDelta(documentId, incoming)`, `apply(documentId, patches)`, `getState`, `reset` — per-document baselines |

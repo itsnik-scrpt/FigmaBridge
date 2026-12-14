@@ -10,21 +10,20 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done
 
 ## Now (v1.0.x) — Hardening & tests
 
-- [ ] **Automated test suite for `figmabridge-core`**
-  Replace the ad-hoc `smoke_test.js` with a vitest suite covering
+- [x] **Automated test suite for `figmabridge-core`**
+  vitest suite (`figmabridge-core/test/`) replacing `smoke_test.js`:
   `diffJson`/`applyJsonPatch` roundtrips (nested objects, array
-  grow/shrink/reorder, pointer escaping), all zod validators against the
-  JSON Schema fixtures, and message envelope serialization.
-  *Acceptance: `npm test -w figmabridge-core` runs vitest; ≥90% line
-  coverage on `src/diff.ts` and `src/validate.ts`; CI wired.*
+  grow/shrink/reorder, pointer escaping, seeded random pairs), every zod
+  validator checked against the same fixtures as the JSON Schema, and
+  message envelope serialization. `npm test -w figmabridge-core` enforces
+  ≥90% line coverage on `src/diff.ts` and `src/validate.ts`; wired into CI.
 
-- [ ] **Daemon integration tests**
-  Spin up `BridgeDaemonServer` on an ephemeral port with mock plugin and
-  engine WebSocket clients; assert HELLO handshake, FULL_SYNC → PATCH
-  conversion, ASSET forwarding with hash verification, backpressure drop,
-  and heartbeat termination.
-  *Acceptance: `npm test -w figmabridge-daemon` passes in CI without
-  manual steps.*
+- [x] **Daemon integration tests**
+  `figmabridge-daemon/test/` starts the daemon on an ephemeral port with
+  mock plugin and engine WebSocket clients and asserts the HELLO
+  handshake, FULL_SYNC → PATCH conversion, ASSET forwarding with hash
+  verification, backpressure drop, and heartbeat termination.
+  `npm test -w figmabridge-daemon` runs in CI without manual steps.
 
 - [ ] **Unity compile check in CI**
   Add a GitHub Actions job that compiles the Unity package (via

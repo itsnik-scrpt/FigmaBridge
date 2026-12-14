@@ -30,9 +30,21 @@ import type { AssetCache } from "./asset-cache";
 import type { BridgeMessage } from "./vendor/ir";
 import { createMessageId, deserializeMessage, serializeMessage } from "./vendor/ir";
 
-const HANDSHAKE_TIMEOUT_MS = 5000;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
 const HANDSHAKE_TIMEOUT_CLOSE_CODE = 4001;
 const MAX_MISSED_PONGS = 2;
+
+/** Optional behavior overrides, primarily for embedding the server in tests or other hosts. */
+export interface BridgeDaemonServerOptions {
+  /** How long a new connection may stay silent before it must have sent HELLO. Defaults to 5000ms. */
+  handshakeTimeoutMs?: number;
+  /**
+   * Whether start() registers SIGINT/SIGTERM handlers that stop the server
+   * and exit the process. Defaults to true; embedders that manage their own
+   * lifecycle should pass false.
+   */
+  installSignalHandlers?: boolean;
+}
 
 interface ConnectionState {
   id: string;
@@ -72,14 +84,19 @@ export class BridgeDaemonServer {
   private readonly connections: Map<string, ConnectionState> = new Map();
   private readonly log: Logger;
   private shuttingDown = false;
+  private readonly handshakeTimeoutMs: number;
+  private readonly installSignalHandlers: boolean;
 
   constructor(
     private readonly config: DaemonConfig,
     private readonly router: MessageRouter,
     private readonly assetCache: AssetCache,
-    log: Logger = defaultLogger
+    log: Logger = defaultLogger,
+    options: BridgeDaemonServerOptions = {}
   ) {
     this.log = log.child("server");
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
+    this.installSignalHandlers = options.installSignalHandlers ?? true;
   }
 
   /** Starts the HTTP + WebSocket server and begins accepting connections. */
@@ -111,7 +128,9 @@ export class BridgeDaemonServer {
     });
 
     this.startHeartbeat();
-    this.installShutdownHandlers();
+    if (this.installSignalHandlers) {
+      this.installShutdownHandlers();
+    }
   }
 
   /** Gracefully shuts down: closes all clients (code 1001), stops timers/watchers, and closes the server. */
@@ -156,6 +175,15 @@ export class BridgeDaemonServer {
     this.httpServer = null;
   }
 
+  /**
+   * The TCP port the server is actually bound to, or null when not running.
+   * Differs from `config.port` when that is 0 (OS-assigned ephemeral port).
+   */
+  getPort(): number | null {
+    const address = this.httpServer?.address();
+    return address && typeof address === "object" ? address.port : null;
+  }
+
   getActiveConnectionCount(): number {
     return this.connections.size;
   }
@@ -188,12 +216,15 @@ export class BridgeDaemonServer {
       if (!state.helloReceived) {
         this.log.warn("handshake timeout; closing connection", { clientId: id });
         try {
-          socket.close(HANDSHAKE_TIMEOUT_CLOSE_CODE, "handshake timeout: HELLO not received within 5s");
+          socket.close(
+            HANDSHAKE_TIMEOUT_CLOSE_CODE,
+            `handshake timeout: HELLO not received within ${this.handshakeTimeoutMs / 1000}s`
+          );
         } catch {
           socket.terminate();
         }
       }
-    }, HANDSHAKE_TIMEOUT_MS);
+    }, this.handshakeTimeoutMs);
 
     socket.on("pong", () => {
       state.isAlive = true;

@@ -41,8 +41,16 @@ npm run build -w figmabridge-daemon
 npx tsc --noEmit -p figmabridge-plugin/tsconfig.json
 npx tsc --noEmit -p figmabridge-daemon/tsconfig.json
 
-# Core smoke tests
-node figmabridge-core/smoke_test.js
+# Typecheck the test suites
+npm run typecheck
+
+# Run all tests (core + daemon)
+npm test
+
+# Or per module / in watch mode
+npm test -w figmabridge-core          # includes coverage thresholds
+npm test -w figmabridge-daemon
+npm run test:watch -w figmabridge-daemon
 ```
 
 The Unity module has no build step — copy
@@ -111,10 +119,14 @@ consumed by independent implementations. Any change must:
 
 ## Testing expectations
 
-- **core / daemon**: run existing smoke tests; add cases for any new
-  diff/validator/patch-engine behavior. A vitest suite is being introduced
-  (see ROADMAP.md) — new code should include vitest specs where the
-  harness exists.
+- **core / daemon**: `npm test` must pass. Add vitest specs for any new
+  diff/validator/protocol/routing behavior, next to the existing ones in
+  each module's `test/` directory. Core enforces 90% line coverage on
+  `src/diff.ts` and `src/validate.ts`. Daemon behavior that crosses the
+  wire belongs in `test/daemon.integration.test.ts`, which runs a real
+  server on an ephemeral port against mock plugin/engine clients (see
+  `test/helpers.ts`); prefer `flush()`/`roundtrip()` over sleeps when
+  asserting that something was *not* sent.
 - **plugin**: typecheck clean + `node build.js` bundles successfully.
 - **unity**: manual checklist — package compiles in an empty 2022.3
   project; receiver connects to a local daemon; a FULL_SYNC builds a tree;

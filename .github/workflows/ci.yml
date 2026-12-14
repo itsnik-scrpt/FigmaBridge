@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   typescript:
-    name: TypeScript build & typecheck (core, plugin, daemon)
+    name: TypeScript build, typecheck & tests (core, plugin, daemon)
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -36,8 +36,14 @@ jobs:
       - name: Typecheck figmabridge-daemon
         run: npx tsc --noEmit -p figmabridge-daemon/tsconfig.json
 
-      - name: Run core smoke tests
-        run: node figmabridge-core/smoke_test.js
+      - name: Typecheck test suites
+        run: npm run typecheck
+
+      - name: Test figmabridge-core (vitest, coverage thresholds)
+        run: npm test -w figmabridge-core
+
+      - name: Test figmabridge-daemon (vitest, integration)
+        run: npm test -w figmabridge-daemon
 
       - name: Bundle Figma plugin (esbuild)
         run: npm run build -w figmabridge-plugin
