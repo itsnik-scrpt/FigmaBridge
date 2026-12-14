@@ -32,6 +32,7 @@ const SELECTION_CHANGE_DEBOUNCE_MS = 300;
 
 type MainToUiMessage =
   | { type: "extraction"; reason: string; document: IRDocument }
+  | { type: "image"; imageHash: string; bytes: Uint8Array }
   | { type: "error"; message: string };
 
 type UiToMainMessage = { type: "request-full-sync" } | { type: "close" };
@@ -106,6 +107,25 @@ function pickExtractionRoot(): BaseNode {
   }
 }
 
+/** Figma image hashes whose bytes the UI thread already holds. */
+const deliveredImages: Set<string> = new Set();
+
+/** Posts the bytes of every not-yet-delivered image to the UI thread. */
+async function deliverImages(imageHashes: string[]): Promise<void> {
+  for (const imageHash of imageHashes) {
+    if (deliveredImages.has(imageHash)) continue;
+    try {
+      const image = figma.getImageByHash(imageHash);
+      if (!image) continue;
+      const bytes = await image.getBytesAsync();
+      postToUi({ type: "image", imageHash, bytes });
+      deliveredImages.add(imageHash);
+    } catch (err) {
+      reportError(`Failed to read image ${imageHash}`, err);
+    }
+  }
+}
+
 async function runExtractionAndNotify(reason: string): Promise<void> {
   if (!hasDocumentAccess()) {
     reportError(
@@ -117,7 +137,10 @@ async function runExtractionAndNotify(reason: string): Promise<void> {
 
   try {
     const root = pickExtractionRoot();
-    const { document } = await extractDocument(root);
+    const { document, imageHashes } = await extractDocument(root);
+    // Images go first so the UI can resolve the document's image hashes
+    // into assets by the time the document itself arrives.
+    await deliverImages(imageHashes);
     postToUi({ type: "extraction", reason, document });
   } catch (err) {
     reportError("Extraction failed", err);

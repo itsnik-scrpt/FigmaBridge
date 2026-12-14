@@ -129,6 +129,15 @@ describe("BridgeSocketClient queue", () => {
     expect(socket.types()).toEqual(["HELLO", "FULL_SYNC", "FULL_SYNC"]);
   });
 
+  it("clearQueue() drops everything waiting", () => {
+    const client = makeClient();
+    client.connect("ws://localhost:4300");
+    client.send(fullSync(makeDocument()));
+    client.clearQueue();
+    FakeSocket.instances[0].open();
+    expect(FakeSocket.instances[0].types()).toEqual(["HELLO"]);
+  });
+
   it("does not queue heartbeats", () => {
     const client = makeClient();
     client.connect("ws://localhost:4300");

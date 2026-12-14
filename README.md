@@ -48,17 +48,19 @@ npm run start:daemon
 # ▶ Asset cache: ~/.figmabridge/cache
 ```
 
-Options: `--port 4300`, `--cache-dir <path>`, `--no-webp` (or env `FIGMABRIDGE_PORT`, `FIGMABRIDGE_CACHE_DIR`).
+Options: `--port 4300`, `--cache-dir <path>`, `--webp` (or env `FIGMABRIDGE_PORT`, `FIGMABRIDGE_CACHE_DIR`).
+
+`--webp` re-encodes PNG/JPEG images as WebP before forwarding them. It is off by default because Unity cannot decode WebP with `Texture2D.LoadImage`; turn it on for receivers that can.
 
 ### 3. Install the Figma plugin
 
-```bash
-cd figmabridge-plugin
-npm install
-npm run build   # produces dist/main.js + dist/ui.html
-```
+`npm run build` in step 1 already built it (`figmabridge-plugin/dist/main.js` + `dist/ui.html`).
 
-In Figma: **Plugins → Development → Import plugin from manifest…** and select `figmabridge-plugin/manifest.json`. Run the plugin — the UI panel shows the daemon connection status and streams updates automatically.
+In Figma: **Plugins → Development → Import plugin from manifest…** and select `figmabridge-plugin/manifest.json`. Run the plugin — the panel shows the daemon connection status and streams updates automatically.
+
+<img src="docs/images/plugin-panel.png" alt="The FigmaBridge plugin panel connected to the daemon, having sent a document and an edit" width="340">
+
+Select a single frame to sync just that frame; with nothing (or several things) selected, the whole current page is synced. Image fills are sent along with the document.
 
 ### 4. Add the Unity receiver
 
@@ -87,7 +89,7 @@ All messages are JSON envelopes `{id, timestamp, type, ...}` over `ws://localhos
 | `ASSET` | plugin → daemon → engines | asset metadata + optional base64 bytes |
 | `PING`/`PONG` | both | heartbeat (10s interval) |
 
-The daemon computes minimal `PATCH` payloads between consecutive `FULL_SYNC` snapshots, so engines receive deltas instead of full trees whenever possible.
+The plugin always sends a full snapshot; the daemon diffs it against the previous one. An engine that already holds the previous snapshot receives only a `PATCH` (and nothing at all if the document did not change), while an engine that just connected receives the full document. Assets are identified by the SHA-256 of their bytes, which the daemon verifies before caching.
 
 ## State-Preserving Hot Reload (Unity)
 
@@ -97,6 +99,22 @@ The daemon computes minimal `PATCH` payloads between consecutive `FULL_SYNC` sna
 - **New nodes** are built and inserted at the correct index; **removed nodes** are detached.
 - **Reorders** are applied via `Insert` without recreation.
 - Focused element, `TextField` values, `ScrollView` offsets, and `Foldout` states are captured before sync and restored after.
+
+## Development
+
+```bash
+npm test             # all suites: core, daemon, plugin
+npm run typecheck    # sources and tests
+npm run check:ir-types   # the plugin's IR types must match figmabridge-core
+```
+
+| Module | What the tests cover |
+|---|---|
+| **figmabridge-core** | JSON diff/patch, every validator against both zod and the JSON Schema, message envelopes. Coverage floor of 90% on `diff.ts` and `validate.ts`. |
+| **figmabridge-daemon** | A real daemon on an ephemeral port driven by mock plugin and engine clients: handshake, patch-vs-full-sync routing, asset verification and forwarding, backpressure, heartbeat, shutdown. |
+| **figmabridge-plugin** | The extractor run against a fake Figma document (its output must be valid IR), the WebSocket client against the real daemon, image hashing and asset resolution. |
+
+The Unity package has no automated tests and is not compiled in CI yet (see the [roadmap](ROADMAP.md)).
 
 ## Documentation
 

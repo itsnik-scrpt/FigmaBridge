@@ -5,8 +5,9 @@
  *   1. Bundles src/main.ts -> dist/main.js using esbuild's JS API
  *      (format: iife, target: es2017, bundle: true), suitable for Figma's
  *      plugin main-thread sandbox (no ESM/CJS module system available).
- *   2. Copies src/ui.html -> dist/ui.html unchanged, since the UI's inline
- *      script is plain JS and requires no transpilation/bundling.
+ *   2. Bundles src/ui.ts the same way and inlines the result into
+ *      src/ui.html -> dist/ui.html. Figma loads the UI as a single HTML
+ *      string, so its script cannot be a separate file.
  *
  * Usage:
  *   node build.js            one-off production build
@@ -34,13 +35,28 @@ function ensureDistDir() {
   }
 }
 
-function copyUiHtml() {
-  if (!fs.existsSync(UI_SRC)) {
-    throw new Error(`UI source file not found at ${UI_SRC}`);
+const UI_ENTRY_POINT = path.join(SRC_DIR, "ui.ts");
+const UI_SCRIPT_PLACEHOLDER = "/*__FIGMABRIDGE_UI_SCRIPT__*/";
+
+async function buildUiHtml() {
+  const html = fs.readFileSync(UI_SRC, "utf8");
+  if (!html.includes(UI_SCRIPT_PLACEHOLDER)) {
+    throw new Error(`${UI_SRC} is missing the ${UI_SCRIPT_PLACEHOLDER} placeholder`);
   }
-  fs.copyFileSync(UI_SRC, UI_DEST);
+  const result = await esbuild.build({
+    entryPoints: [UI_ENTRY_POINT],
+    bundle: true,
+    format: "iife",
+    target: "es2017",
+    platform: "browser",
+    write: false,
+    logLevel: "silent",
+  });
+  // A literal "</script>" inside the bundle would end the inline script early.
+  const script = result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+  fs.writeFileSync(UI_DEST, html.replace(UI_SCRIPT_PLACEHOLDER, () => script));
   // eslint-disable-next-line no-console
-  console.log(`[build] Copied ${path.relative(ROOT_DIR, UI_SRC)} -> ${path.relative(ROOT_DIR, UI_DEST)}`);
+  console.log(`[build] Bundled ${path.relative(ROOT_DIR, UI_ENTRY_POINT)} into ${path.relative(ROOT_DIR, UI_DEST)}`);
 }
 
 /** @type {import('esbuild').BuildOptions} */
@@ -68,34 +84,23 @@ async function buildOnce() {
     process.exitCode = 1;
     throw err;
   }
-  copyUiHtml();
+  await buildUiHtml();
 }
 
 async function buildWatch() {
-  ensureDistDir();
-  copyUiHtml();
-
-  const ctx = await esbuild.context(esbuildOptions);
-  await ctx.watch();
+  await buildOnce();
   // eslint-disable-next-line no-console
-  console.log("[build] Watching for changes in src/main.ts and its dependencies...");
+  console.log("[build] Watching src/ for changes...");
 
-  // Also watch ui.html directly since esbuild's watcher only tracks the
-  // main.ts dependency graph, not standalone copied files.
-  let copying = false;
-  fs.watch(UI_SRC, { persistent: true }, () => {
-    if (copying) return;
-    copying = true;
-    setTimeout(() => {
-      try {
-        copyUiHtml();
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.error("[build] Failed to copy ui.html during watch:", err);
-      } finally {
-        copying = false;
-      }
-    }, 50);
+  let pending = null;
+  fs.watch(SRC_DIR, { persistent: true }, () => {
+    if (pending) clearTimeout(pending);
+    pending = setTimeout(() => {
+      pending = null;
+      buildOnce().catch(() => {
+        // buildOnce already reported the failure; keep watching.
+      });
+    }, 100);
   });
 }
 

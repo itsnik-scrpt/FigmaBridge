@@ -144,6 +144,11 @@ export class BridgeSocketClient {
     return this.outboundQueue.length;
   }
 
+  /** Drops every queued message, e.g. because the caller is about to send fresher state. */
+  clearQueue(): void {
+    this.outboundQueue = [];
+  }
+
   /** Closes the connection and stops reconnecting. Queued messages are kept for a later connect(). */
   close(): void {
     this.closedByUser = true;
