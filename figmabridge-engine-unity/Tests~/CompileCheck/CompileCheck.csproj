@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Compiles the Unity package's runtime sources against Unity's reference
+    assemblies, without a Unity installation or licence, so CI catches C#
+    compile errors. (Folders ending in "~" are ignored by Unity itself.)
+
+      dotnet build figmabridge-engine-unity/Tests~/CompileCheck
+
+    Limits: the reference assemblies are Unity 2021.3 (the newest published
+    to NuGet), so code inside "#if UNITY_2022_2_OR_NEWER" and the Editor
+    assembly are not compiled here.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>UNITY_2021_3_OR_NEWER;UNITY_2021_2_OR_NEWER;UNITY_2020_1_OR_NEWER;UNITY_5_3_OR_NEWER</DefineConstants>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>CS0649;CS0414;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" PrivateAssets="all" />
+    <Compile Include="../../FigmaBridge/Runtime/**/*.cs" />
+  </ItemGroup>
+</Project>

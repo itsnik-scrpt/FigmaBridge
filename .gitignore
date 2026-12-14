@@ -46,3 +46,4 @@ coverage/
 
 # .NET build output (Unity checks under figmabridge-engine-unity/Tests~)
 bin/
+!figmabridge-engine-unity/Tests~/**/*.csproj
