@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.5",
+	"Category": "",
+	"Description": "Empty project that loads the FigmaBridge plugin from the repository.",
+	"Plugins": [
+		{
+			"Name": "FigmaBridge",
+			"Enabled": true
+		}
+	]
+}

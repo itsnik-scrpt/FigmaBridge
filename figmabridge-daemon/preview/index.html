@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FigmaBridge Preview</title>
+<!--
+  FigmaBridge browser preview receiver.
+
+  Served by the daemon at "/". Connects back to the daemon as an ENGINE
+  client and renders the current IR document with HTML/CSS, applying PATCH
+  messages in place. It is a reference receiver: everything it knows about
+  the design comes over the same wire protocol an engine would use.
+
+  No build step and no dependencies: this file is the whole receiver.
+-->
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --line: #2a2f3a;
+    --text: #e6e8ee;
+    --muted: #8b93a5;
+    --accent: #5b9dff;
+    --ok: #3ecf8e;
+    --warn: #f5b84b;
+    --bad: #ff6b6b;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 var(--sans);
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "bar bar" "stage side";
+    overflow: hidden;
+  }
+
+  /* Top bar */
+  header {
+    grid-area: bar;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+  }
+  .brand { font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; }
+  .brand span { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); flex: none; }
+  .dot.connected { background: var(--ok); }
+  .dot.connecting { background: var(--warn); }
+  .doc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc b { font-weight: 600; }
+  .doc span { color: var(--muted); margin-left: 8px; }
+  .spacer { flex: 1; }
+  .controls { display: flex; gap: 6px; }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { border-color: #3a4150; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button[aria-pressed="true"] { border-color: var(--accent); color: #fff; background: #20304d; }
+
+  /* Stage */
+  main {
+    grid-area: stage;
+    position: relative;
+    overflow: auto;
+    background-color: #14171d;
+    background-image: radial-gradient(#252a35 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  main.light { background-color: #e9ebf0; background-image: radial-gradient(#cfd3dc 1px, transparent 1px); }
+  #viewport { min-width: 100%; min-height: 100%; display: grid; place-items: center; padding: 32px; }
+  #scaler { position: relative; }
+  #canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .empty {
+    position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+    color: var(--muted); padding: 24px; pointer-events: none;
+  }
+  .empty[hidden] { display: none; }
+  .empty h2 { color: var(--text); font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+  .empty p { margin: 4px 0; max-width: 46ch; }
+  .empty code { font-family: var(--mono); color: var(--text); background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+  main.light .empty { color: #5b6274; }
+  main.light .empty h2 { color: #1a1d24; }
+
+  /* Rendered IR nodes */
+  .ir { box-sizing: border-box; margin: 0; min-width: 0; min-height: 0; flex: none; }
+  .ir-text { white-space: pre-wrap; overflow-wrap: break-word; }
+  /* Layers the plugin recognised as buttons respond like buttons. */
+  .ir-button { cursor: pointer; transition: filter 120ms ease, transform 80ms ease; }
+  .ir-button:hover { filter: brightness(1.08) saturate(1.05); }
+  .ir-button:active { transform: scale(0.97); filter: brightness(0.94); }
+  .ir svg { display: block; overflow: visible; position: absolute; left: 0; top: 0; }
+  @keyframes fb-flash {
+    0% { outline-color: rgba(91, 157, 255, 0.95); }
+    100% { outline-color: rgba(91, 157, 255, 0); }
+  }
+  .fb-flash { outline: 2px solid rgba(91, 157, 255, 0); outline-offset: 2px; animation: fb-flash 900ms ease-out; }
+
+  /* Activity panel */
+  aside {
+    grid-area: side;
+    width: 300px;
+    background: var(--panel);
+    border-left: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  aside[hidden] { display: none; }
+  aside h3 {
+    margin: 0; padding: 10px 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line);
+  }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+  .stat { background: var(--panel); padding: 10px 14px; }
+  .stat .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .k { color: var(--muted); font-size: 11px; }
+  #log { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; font-family: var(--mono); font-size: 11.5px; }
+  #log li { padding: 7px 14px; border-bottom: 1px solid #20242d; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; }
+  #log .t { color: var(--muted); }
+  #log .tag { font-weight: 600; }
+  #log .tag.FULL_SYNC { color: var(--warn); }
+  #log .tag.PATCH { color: var(--accent); }
+  #log .tag.ASSET { color: var(--ok); }
+  #log .size { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #log .detail { grid-column: 2 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-areas: "bar" "stage"; }
+    aside { display: none; }
+    .brand span { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fb-flash { animation: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">FigmaBridge<span>Preview</span></div>
+  <div class="status" role="status"><span id="dot" class="dot connecting"></span><span id="statusText">Connecting…</span></div>
+  <div class="doc" id="docInfo"></div>
+  <div class="spacer"></div>
+  <div class="controls">
+    <button id="fitBtn" aria-pressed="true" title="Scale the design to fit the window">Fit</button>
+    <button id="flashBtn" aria-pressed="true" title="Outline nodes as they change">Highlight changes</button>
+    <button id="themeBtn" aria-pressed="false" title="Switch the canvas backdrop">Light backdrop</button>
+    <button id="sideBtn" aria-pressed="true" title="Show or hide the activity panel">Activity</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="viewport"><div id="scaler"><div id="canvas"></div></div></div>
+  <div class="empty" id="empty">
+    <div>
+      <h2>Waiting for a design</h2>
+      <p>Run the FigmaBridge plugin in Figma, or start the simulated one with <code>npm run demo</code>.</p>
+      <p>This page updates live as the design changes.</p>
+    </div>
+  </div>
+</main>
+
+<aside id="side" aria-label="Activity">
+  <h3>Activity</h3>
+  <div class="stats">
+    <div class="stat"><div class="v" id="statNodes">0</div><div class="k">nodes</div></div>
+    <div class="stat"><div class="v" id="statUpdates">0</div><div class="k">updates</div></div>
+    <div class="stat"><div class="v" id="statPatchBytes">0 B</div><div class="k">sent as patches</div></div>
+    <div class="stat"><div class="v" id="statSaved">–</div><div class="k">saved vs. full syncs</div></div>
+  </div>
+  <ul id="log" aria-live="off"></ul>
+</aside>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------
+
+  /** The current IR document as plain JSON; PATCH messages are applied to it. */
+  var doc = null;
+  /** Bumped per asset hash when an ASSET arrives; an image is only requested once its hash is in here. */
+  var assetVersions = Object.create(null);
+  var stats = { updates: 0, patchBytes: 0, fullSyncBytes: 0 };
+  var options = { fit: true, flash: true };
+  var hasRendered = false;
+
+  var canvas = document.getElementById("canvas");
+  var scaler = document.getElementById("scaler");
+  var stage = document.getElementById("stage");
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  // ---------------------------------------------------------------------
+  // RFC 6902 JSON Patch (the subset of behavior a receiver needs)
+  // ---------------------------------------------------------------------
+
+  function parsePointer(pointer) {
+    if (pointer === "") return [];
+    if (pointer.charAt(0) !== "/") throw new Error("invalid JSON pointer: " + pointer);
+    return pointer.slice(1).split("/").map(function (token) {
+      return token.replace(/~1/g, "/").replace(/~0/g, "~");
+    });
+  }
+
+  function clone(value) {
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  }
+
+  function step(container, token) {
+    if (Array.isArray(container)) {
+      var index = Number(token);
+      if (!/^(0|[1-9]\d*)$/.test(token) || index >= container.length) throw new Error("bad array index " + token);
+      return container[index];
+    }
+    if (container === null || typeof container !== "object" || !Object.prototype.hasOwnProperty.call(container, token)) {
+      throw new Error("missing key " + token);
+    }
+    return container[token];
+  }
+
+  function getAt(root, pointer) {
+    return parsePointer(pointer).reduce(step, root);
+  }
+
+  /** Applies one add/remove/replace at `pointer`, returning the (possibly new) root. */
+  function mutate(root, pointer, op, value) {
+    var tokens = parsePointer(pointer);
+    if (tokens.length === 0) {
+      if (op === "remove") throw new Error("cannot remove the document root");
+      return clone(value);
+    }
+    var last = tokens.pop();
+    var parent = tokens.reduce(step, root);
+    if (Array.isArray(parent)) {
+      var index = last === "-" && op === "add" ? parent.length : Number(last);
+      if (!(last === "-" && op === "add") && !/^(0|[1-9]\d*)$/.test(last)) throw new Error("bad array index " + last);
+      if (op === "add") {
+        if (index > parent.length) throw new Error("array index out of bounds");
+        parent.splice(index, 0, clone(value));
+      } else {
+        if (index >= parent.length) throw new Error("array index out of bounds");
+        if (op === "remove") parent.splice(index, 1);
+        else parent[index] = clone(value);
+      }
+    } else if (parent !== null && typeof parent === "object") {
+      if (op !== "add" && !Object.prototype.hasOwnProperty.call(parent, last)) throw new Error("missing key " + last);
+      if (op === "remove") delete parent[last];
+      else parent[last] = clone(value);
+    } else {
+      throw new Error("cannot patch into a non-container");
+    }
+    return root;
+  }
+
+  /** Applies `patches` to a copy of `root`; throws without side effects if any op fails. */
+  function applyPatch(root, patches) {
+    var working = clone(root);
+    patches.forEach(function (patch) {
+      if (patch.op === "add" || patch.op === "replace" || patch.op === "remove") {
+        working = mutate(working, patch.path, patch.op, patch.value);
+      } else if (patch.op === "move" || patch.op === "copy") {
+        var moved = clone(getAt(working, patch.from));
+        if (patch.op === "move") working = mutate(working, patch.from, "remove");
+        working = mutate(working, patch.path, "add", moved);
+      } else if (patch.op === "test") {
+        if (JSON.stringify(getAt(working, patch.path)) !== JSON.stringify(patch.value)) {
+          throw new Error("test failed at " + patch.path);
+        }
+      } else {
+        throw new Error("unsupported op " + patch.op);
+      }
+    });
+    return working;
+  }
+
+  // ---------------------------------------------------------------------
+  // IR -> CSS
+  // ---------------------------------------------------------------------
+
+  function rgba(color, opacity) {
+    var alpha = color.a * (opacity === undefined ? 1 : opacity);
+    return "rgba(" + Math.round(color.r * 255) + "," + Math.round(color.g * 255) + "," +
+      Math.round(color.b * 255) + "," + (Math.round(alpha * 1000) / 1000) + ")";
+  }
+
+  function px(value) {
+    return (Math.round(value * 100) / 100) + "px";
+  }
+
+  function assetUrl(hash) {
+    return "/assets/" + encodeURIComponent(hash) + "?v=" + (assetVersions[hash] || 0);
+  }
+
+  /** Inverts the IR's [a, b, c, d, tx, ty] gradient transform; returns a point mapper. */
+  function invertTransform(t) {
+    var a = t[0], b = t[1], c = t[2], d = t[3], tx = t[4], ty = t[5];
+    var det = a * d - b * c;
+    if (Math.abs(det) < 1e-9) return function (x, y) { return [x, y]; };
+    return function (x, y) {
+      var dx = x - tx, dy = y - ty;
+      return [(d * dx - c * dy) / det, (a * dy - b * dx) / det];
+    };
+  }
+
+  function gradientStops(paint, map) {
+    return paint.gradientStops.map(function (stop) {
+      return rgba(stop.color, paint.opacity) + " " + (Math.round(map(stop.position) * 10000) / 100) + "%";
+    }).join(", ");
+  }
+
+  function linearGradient(paint, width, height) {
+    // Figma's gradient runs from (0, 0.5) to (1, 0.5) in gradient space; the
+    // transform maps the node's unit box into that space, so invert it.
+    var inverse = invertTransform(paint.gradientTransform);
+    var start = inverse(0, 0.5), end = inverse(1, 0.5);
+    var x0 = start[0] * width, y0 = start[1] * height;
+    var x1 = end[0] * width, y1 = end[1] * height;
+    var dx = x1 - x0, dy = y1 - y0;
+    var length = Math.sqrt(dx * dx + dy * dy);
+    if (length < 1e-6) return "linear-gradient(" + gradientStops(paint, function (p) { return p; }) + ")";
+    var ux = dx / length, uy = dy / length;
+    // CSS sizes its gradient line to the box; project our endpoints onto it.
+    var cssLength = Math.abs(width * ux) + Math.abs(height * uy);
+    var t0 = ((x0 - width / 2) * ux + (y0 - height / 2) * uy) / cssLength + 0.5;
+    var t1 = ((x1 - width / 2) * ux + (y1 - height / 2) * uy) / cssLength + 0.5;
+    var angle = Math.atan2(dy, dx) * 180 / Math.PI + 90;
+    return "linear-gradient(" + (Math.round(angle * 100) / 100) + "deg, " +
+      gradientStops(paint, function (p) { return t0 + p * (t1 - t0); }) + ")";
+  }
+
+  function radialGradient(paint, width, height) {
+    var inverse = invertTransform(paint.gradientTransform);
+    var center = inverse(0.5, 0.5), edgeX = inverse(1, 0.5), edgeY = inverse(0.5, 1);
+    var cx = center[0] * width, cy = center[1] * height;
+    var rx = Math.sqrt(Math.pow(edgeX[0] * width - cx, 2) + Math.pow(edgeX[1] * height - cy, 2));
+    var ry = Math.sqrt(Math.pow(edgeY[0] * width - cx, 2) + Math.pow(edgeY[1] * height - cy, 2));
+    return "radial-gradient(ellipse " + px(Math.max(rx, 0.01)) + " " + px(Math.max(ry, 0.01)) + " at " +
+      px(cx) + " " + px(cy) + ", " + gradientStops(paint, function (p) { return p; }) + ")";
+  }
+
+  /** CSS background layers for a fills array (IR order is bottom-to-top; CSS is top-first). */
+  function backgroundLayers(fills, width, height) {
+    var layers = [];
+    fills.forEach(function (paint) {
+      if (paint.visible === false) return;
+      if (paint.type === "SOLID") {
+        var color = rgba(paint.color, paint.opacity);
+        layers.push("linear-gradient(" + color + "," + color + ")");
+      } else if (paint.type === "GRADIENT_LINEAR") {
+        layers.push(linearGradient(paint, width, height));
+      } else if (paint.type === "GRADIENT_RADIAL") {
+        layers.push(radialGradient(paint, width, height));
+      } else if (paint.type === "IMAGE") {
+        // The document arrives before its images. Until the ASSET for this
+        // hash has been announced the daemon would answer 404, so leave the
+        // layer out; the ASSET handler re-renders once the bytes are there.
+        if (!assetVersions[paint.imageHash]) return;
+        var fit = paint.scaleMode === "FIT" ? "center / contain no-repeat"
+          : paint.scaleMode === "TILE" ? "0 0 / auto repeat"
+          : paint.scaleMode === "STRETCH" ? "center / 100% 100% no-repeat"
+          : "center / cover no-repeat";
+        layers.push('url("' + assetUrl(paint.imageHash) + '") ' + fit);
+      }
+    });
+    return layers.reverse();
+  }
+
+  function firstVisible(paints, type) {
+    for (var i = paints.length - 1; i >= 0; i--) {
+      if (paints[i].visible !== false && (!type || paints[i].type === type)) return paints[i];
+    }
+    return null;
+  }
+
+  /** A single CSS color approximating a paint (gradients use their first stop). */
+  function paintColor(paint) {
+    if (!paint) return null;
+    if (paint.type === "SOLID") return rgba(paint.color, paint.opacity);
+    if (paint.gradientStops && paint.gradientStops.length) return rgba(paint.gradientStops[0].color, paint.opacity);
+    return null;
+  }
+
+  var JUSTIFY = { START: "flex-start", CENTER: "center", END: "flex-end", SPACE_BETWEEN: "space-between" };
+  var ALIGN = { START: "flex-start", CENTER: "center", END: "flex-end", STRETCH: "stretch" };
+  var TEXT_ALIGN = { LEFT: "left", CENTER: "center", RIGHT: "right", JUSTIFIED: "justify" };
+  var TEXT_VALIGN = { TOP: "flex-start", CENTER: "center", BOTTOM: "flex-end" };
+  var TEXT_CASE = { UPPER: "uppercase", LOWER: "lowercase", TITLE: "capitalize" };
+
+  /**
+   * Computes the inline style of one node as a plain object.
+   * `parentMode` is the layout mode of the parent ("ROOT" for the document root).
+   */
+  function styleFor(node, parentMode) {
+    var layout = node.layout, style = node.style, s = {};
+    var width = layout.width.value, height = layout.height.value;
+    var isText = node.type === "TEXT" && node.text;
+    var isVector = node.type === "VECTOR" && node.vector &&
+      (node.vector.fillGeometry.length > 0 || node.vector.strokeGeometry.length > 0);
+
+    if (!node.visible) {
+      s.display = "none";
+      return s;
+    }
+
+    // Placement within the parent.
+    if (parentMode === "NONE") {
+      var position = layout.position || { x: 0, y: 0 };
+      s.position = "absolute";
+      s.left = px(position.x);
+      s.top = px(position.y);
+    } else {
+      s.position = "relative";
+    }
+
+    // Size. FILL_CONTAINER only has a meaning inside an auto-layout parent.
+    var horizontalParent = parentMode === "HORIZONTAL", verticalParent = parentMode === "VERTICAL";
+    var widthMode = layout.width.mode, heightMode = layout.height.mode;
+    if (widthMode === "FILL_CONTAINER" && horizontalParent) { s.flex = "1 1 0"; s.minWidth = "0"; }
+    else if (widthMode === "FILL_CONTAINER" && verticalParent) { s.alignSelf = "stretch"; }
+    else if (widthMode === "HUG_CONTENT") { s.width = "max-content"; }
+    else { s.width = px(width); }
+
+    if (heightMode === "FILL_CONTAINER" && verticalParent) { s.flex = "1 1 0"; s.minHeight = "0"; }
+    else if (heightMode === "FILL_CONTAINER" && horizontalParent) { s.alignSelf = "stretch"; }
+    else if (heightMode === "HUG_CONTENT") { s.height = "max-content"; }
+    else { s.height = px(height); }
+
+    // Own layout.
+    if (isText) {
+      s.display = "flex";
+      s.flexDirection = "column";
+      s.justifyContent = TEXT_VALIGN[node.text.textAlignVertical] || "flex-start";
+    } else if (layout.mode === "HORIZONTAL" || layout.mode === "VERTICAL") {
+      var horizontal = layout.mode === "HORIZONTAL";
+      s.display = "flex";
+      s.flexDirection = horizontal ? "row" : "column";
+      s.justifyContent = JUSTIFY[layout.primaryAxisAlign] || "flex-start";
+      s.alignItems = ALIGN[layout.counterAxisAlign] || "flex-start";
+      var cross = layout.counterAxisSpacing === undefined ? layout.itemSpacing : layout.counterAxisSpacing;
+      if (layout.primaryAxisAlign !== "SPACE_BETWEEN" || layout.layoutWrap === "WRAP") {
+        s.columnGap = px(horizontal ? layout.itemSpacing : cross);
+        s.rowGap = px(horizontal ? cross : layout.itemSpacing);
+      }
+      if (layout.layoutWrap === "WRAP") { s.flexWrap = "wrap"; s.alignContent = "flex-start"; }
+      s.padding = px(layout.padding.top) + " " + px(layout.padding.right) + " " +
+        px(layout.padding.bottom) + " " + px(layout.padding.left);
+    } else {
+      s.display = "block";
+    }
+
+    // Paint.
+    if (!isText && !isVector) {
+      var layers = backgroundLayers(style.fills, width, height);
+      if (layers.length) s.background = layers.join(", ");
+    }
+
+    var radius = style.cornerRadius;
+    if (typeof radius === "number") {
+      if (radius > 0) s.borderRadius = px(radius);
+    } else if (radius) {
+      s.borderRadius = px(radius.topLeft) + " " + px(radius.topRight) + " " +
+        px(radius.bottomRight) + " " + px(radius.bottomLeft);
+    }
+    // "Clip content": children are cut to the node's box and rounded corners.
+    if (node.clipsContent) s.overflow = "hidden";
+
+    var shadows = [], textShadows = [], filters = [];
+    var stroke = firstVisible(style.strokes);
+    var strokeColor = paintColor(stroke);
+    if (strokeColor && style.strokeWeight > 0 && !isVector && !isText) {
+      // Drawn with shadows/outline so the stroke never changes the node's size.
+      if (style.strokeAlign === "OUTSIDE") shadows.push("0 0 0 " + px(style.strokeWeight) + " " + strokeColor);
+      else if (style.strokeAlign === "CENTER") {
+        s.outline = px(style.strokeWeight) + " solid " + strokeColor;
+        s.outlineOffset = px(-style.strokeWeight / 2);
+      } else shadows.push("inset 0 0 0 " + px(style.strokeWeight) + " " + strokeColor);
+    }
+    style.effects.forEach(function (effect) {
+      if (effect.visible === false) return;
+      if (effect.type === "DROP_SHADOW") {
+        var offset = px(effect.offset.x) + " " + px(effect.offset.y) + " " + px(effect.radius);
+        if (isText) textShadows.push(offset + " " + rgba(effect.color));
+        else if (isVector) filters.push("drop-shadow(" + offset + " " + rgba(effect.color) + ")");
+        else shadows.push(offset + " " + px(effect.spread) + " " + rgba(effect.color));
+      } else if (effect.type === "INNER_SHADOW" && !isText && !isVector) {
+        shadows.push("inset " + px(effect.offset.x) + " " + px(effect.offset.y) + " " + px(effect.radius) + " " +
+          px(effect.spread) + " " + rgba(effect.color));
+      } else if (effect.type === "LAYER_BLUR") {
+        filters.push("blur(" + px(effect.radius / 2) + ")");
+      } else if (effect.type === "BACKGROUND_BLUR") {
+        s.backdropFilter = "blur(" + px(effect.radius / 2) + ")";
+        s.webkitBackdropFilter = s.backdropFilter;
+      }
+    });
+    if (shadows.length) s.boxShadow = shadows.join(", ");
+    if (textShadows.length) s.textShadow = textShadows.join(", ");
+    if (filters.length) s.filter = filters.join(" ");
+
+    if (node.opacity < 1) s.opacity = String(node.opacity);
+    if (style.blendMode && style.blendMode !== "NORMAL") {
+      s.mixBlendMode = style.blendMode.toLowerCase().replace(/_/g, "-");
+    }
+
+    // Text.
+    if (isText) {
+      var text = node.text;
+      s.fontFamily = '"' + text.fontFamily.replace(/["\\]/g, "") + '", Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+      s.fontWeight = String(text.fontWeight);
+      s.fontStyle = /italic|oblique/i.test(text.fontStyle) ? "italic" : "normal";
+      s.fontSize = px(text.fontSize);
+      s.lineHeight = text.lineHeight.unit === "PIXELS" ? px(text.lineHeight.value)
+        : text.lineHeight.unit === "PERCENT" ? (text.lineHeight.value / 100).toString()
+        : "normal";
+      s.letterSpacing = text.letterSpacing.unit === "PERCENT"
+        ? (text.letterSpacing.value / 100) + "em" : px(text.letterSpacing.value);
+      s.textAlign = TEXT_ALIGN[text.textAlignHorizontal] || "left";
+      if (text.textDecoration === "UNDERLINE") s.textDecoration = "underline";
+      if (text.textDecoration === "STRIKETHROUGH") s.textDecoration = "line-through";
+      if (TEXT_CASE[text.textCase]) s.textTransform = TEXT_CASE[text.textCase];
+      if (text.textAutoResize === "WIDTH_AND_HEIGHT") s.whiteSpace = "pre";
+      if (text.textAutoResize === "TRUNCATE") {
+        s.display = "block"; s.whiteSpace = "nowrap"; s.overflow = "hidden"; s.textOverflow = "ellipsis";
+      }
+      var fill = firstVisible(text.fills);
+      if (fill && fill.type !== "SOLID" && fill.gradientStops) {
+        s.background = fill.type === "GRADIENT_LINEAR" ? linearGradient(fill, width, height) : radialGradient(fill, width, height);
+        s.webkitBackgroundClip = "text"; s.backgroundClip = "text"; s.color = "transparent";
+      } else {
+        s.color = paintColor(fill) || "transparent";
+      }
+    }
+
+    return s;
+  }
+
+  // ---------------------------------------------------------------------
+  // Reconciling render
+  // ---------------------------------------------------------------------
+
+  function applyStyle(element, styles) {
+    var css = "";
+    Object.keys(styles).forEach(function (key) {
+      var name = key.replace(/[A-Z]/g, function (c) { return "-" + c.toLowerCase(); });
+      if (name.indexOf("webkit-") === 0) name = "-" + name;
+      css += name + ":" + styles[key] + ";";
+    });
+    if (element.__css !== css) {
+      element.style.cssText = css;
+      element.__css = css;
+      return true;
+    }
+    return false;
+  }
+
+  function renderVector(element, node) {
+    var width = node.layout.width.value, height = node.layout.height.value;
+    var fill = paintColor(firstVisible(node.style.fills));
+    var stroke = paintColor(firstVisible(node.style.strokes));
+    var signature = JSON.stringify([node.vector, fill, stroke, width, height]);
+    if (element.__vector === signature) return false;
+    element.__vector = signature;
+
+    var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", width);
+    svg.setAttribute("height", height);
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("aria-hidden", "true");
+    function add(paths, color) {
+      if (!color) return;
+      paths.forEach(function (geometry) {
+        var path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", geometry.data);
+        path.setAttribute("fill", color);
+        path.setAttribute("fill-rule", geometry.windingRule === "EVENODD" ? "evenodd" : "nonzero");
+        svg.appendChild(path);
+      });
+    }
+    add(node.vector.fillGeometry, fill);
+    add(node.vector.strokeGeometry, stroke);
+    element.replaceChildren(svg);
+    return true;
+  }
+
+  /**
+   * Brings `element` in line with `node`, reusing child elements by node id
+   * so unchanged parts of the tree are never recreated. Returns nothing;
+   * changed elements are collected in `changed`.
+   */
+  function sync(element, node, parentMode, changed) {
+    var dirty = applyStyle(element, styleFor(node, parentMode));
+    element.title = "";
+    element.setAttribute("data-name", node.name);
+
+    var isText = node.type === "TEXT" && node.text;
+    var isVector = node.type === "VECTOR" && node.vector &&
+      (node.vector.fillGeometry.length > 0 || node.vector.strokeGeometry.length > 0);
+    var isButton = node.role === "BUTTON";
+    element.className = "ir" + (isText ? " ir-text" : "") + (isButton ? " ir-button" : "");
+    if (isButton) {
+      element.setAttribute("role", "button");
+      element.title = "Button: " + node.name;
+    } else {
+      element.removeAttribute("role");
+    }
+
+    if (isText) {
+      if (element.__text !== node.text.characters) {
+        element.textContent = node.text.characters;
+        element.__text = node.text.characters;
+        dirty = true;
+      }
+    } else if (isVector) {
+      if (renderVector(element, node)) dirty = true;
+    } else {
+      if (element.__vector !== undefined) { element.replaceChildren(); element.__vector = undefined; }
+      if (element.__text !== undefined) { element.textContent = ""; element.__text = undefined; }
+
+      var existing = Object.create(null);
+      Array.prototype.forEach.call(element.children, function (child) {
+        existing[child.getAttribute("data-id")] = child;
+      });
+      var cursor = element.firstElementChild;
+      node.children.forEach(function (childNode) {
+        var child = existing[childNode.id];
+        if (child) {
+          delete existing[childNode.id];
+        } else {
+          child = document.createElement("div");
+          child.setAttribute("data-id", childNode.id);
+          child.__fresh = true;
+        }
+        if (child !== cursor) element.insertBefore(child, cursor);
+        else cursor = cursor.nextElementSibling;
+        sync(child, childNode, node.layout.mode, changed);
+      });
+      Object.keys(existing).forEach(function (id) { existing[id].remove(); });
+    }
+
+    if (dirty || element.__fresh) changed.push(element);
+    element.__fresh = false;
+  }
+
+  function countNodes(node) {
+    return node.children.reduce(function (total, child) { return total + countNodes(child); }, 1);
+  }
+
+  function fit() {
+    if (!doc) return;
+    var width = canvas.offsetWidth, height = canvas.offsetHeight;
+    var scale = 1;
+    if (options.fit && width > 0 && height > 0) {
+      scale = Math.min(1, (stage.clientWidth - 64) / width, (stage.clientHeight - 64) / height);
+      scale = Math.max(scale, 0.05);
+    }
+    canvas.style.transform = "scale(" + scale + ")";
+    scaler.style.width = (width * scale) + "px";
+    scaler.style.height = (height * scale) + "px";
+  }
+
+  function render() {
+    document.getElementById("empty").hidden = !!doc;
+    if (!doc) {
+      canvas.replaceChildren();
+      scaler.style.width = scaler.style.height = "0";
+      return;
+    }
+    var root = canvas.firstElementChild;
+    if (!root || root.getAttribute("data-id") !== doc.root.id) {
+      root = document.createElement("div");
+      root.setAttribute("data-id", doc.root.id);
+      canvas.replaceChildren(root);
+      hasRendered = false;
+    }
+    var changed = [];
+    sync(root, doc.root, "ROOT", changed);
+    fit();
+
+    if (options.flash && hasRendered) {
+      changed.forEach(function (element) {
+        element.classList.remove("fb-flash");
+        void element.offsetWidth; // restart the animation
+        element.classList.add("fb-flash");
+      });
+    }
+    hasRendered = true;
+
+    var nodes = countNodes(doc.root);
+    document.getElementById("statNodes").textContent = String(nodes);
+    var info = document.getElementById("docInfo");
+    info.replaceChildren();
+    var name = document.createElement("b");
+    name.textContent = doc.name;
+    var meta = document.createElement("span");
+    meta.textContent = nodes + " node" + (nodes === 1 ? "" : "s");
+    info.appendChild(name);
+    info.appendChild(meta);
+    document.title = doc.name + " – FigmaBridge Preview";
+  }
+
+  // ---------------------------------------------------------------------
+  // Activity panel
+  // ---------------------------------------------------------------------
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function logActivity(type, bytes, detail) {
+    var list = document.getElementById("log");
+    var item = document.createElement("li");
+    var now = new Date();
+    var time = document.createElement("span");
+    time.className = "t";
+    time.textContent = now.toTimeString().slice(0, 8);
+    var tag = document.createElement("span");
+    tag.className = "tag " + type;
+    tag.textContent = type;
+    var size = document.createElement("span");
+    size.className = "size";
+    size.textContent = formatBytes(bytes);
+    var more = document.createElement("span");
+    more.className = "detail";
+    more.textContent = detail;
+    more.title = detail;
+    item.appendChild(time); item.appendChild(tag); item.appendChild(size); item.appendChild(more);
+    list.insertBefore(item, list.firstChild);
+    while (list.childElementCount > 80) list.removeChild(list.lastElementChild);
+  }
+
+  function updateStats() {
+    document.getElementById("statUpdates").textContent = String(stats.updates);
+    document.getElementById("statPatchBytes").textContent = formatBytes(stats.patchBytes);
+    var saved = document.getElementById("statSaved");
+    if (stats.fullSyncBytes > 0 && stats.patchBytes > 0) {
+      saved.textContent = (100 - (stats.patchBytes / stats.fullSyncBytes) * 100).toFixed(1) + "%";
+    } else {
+      saved.textContent = "–";
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Connection
+  // ---------------------------------------------------------------------
+
+  var socket = null;
+  var reconnectDelay = 500;
+
+  function setStatus(state, text) {
+    document.getElementById("dot").className = "dot " + state;
+    document.getElementById("statusText").textContent = text;
+  }
+
+  function messageId() {
+    return "preview_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+  }
+
+  function sendHello() {
+    socket.send(JSON.stringify({
+      id: messageId(),
+      timestamp: Date.now(),
+      type: "HELLO",
+      clientType: "ENGINE",
+      clientName: "Web preview",
+      protocolVersion: "1.0.0"
+    }));
+  }
+
+  function handleMessage(raw) {
+    var message = JSON.parse(raw);
+    var bytes = raw.length;
+
+    if (message.type === "FULL_SYNC") {
+      doc = message.document;
+      stats.updates += 1;
+      logActivity("FULL_SYNC", bytes, doc.name + " · " + countNodes(doc.root) + " nodes");
+      render();
+    } else if (message.type === "PATCH") {
+      if (!doc || doc.documentId !== message.documentId) {
+        // Nothing to apply it to: ask for the whole document again.
+        sendHello();
+        return;
+      }
+      try {
+        doc = applyPatch(doc, message.patches);
+      } catch (error) {
+        logActivity("PATCH", bytes, "did not apply (" + error.message + "); resyncing");
+        sendHello();
+        return;
+      }
+      stats.updates += 1;
+      stats.patchBytes += bytes;
+      // What a full re-send of the document would have cost instead.
+      stats.fullSyncBytes += JSON.stringify(doc).length;
+      // lastModified changes on every sync; it is noise in a one-line summary.
+      var paths = message.patches
+        .filter(function (patch) { return patch.path !== "/lastModified"; })
+        .map(function (patch) { return patch.op + " " + patch.path.replace(/\/children\//g, "/"); });
+      logActivity("PATCH", bytes, message.patches.length + " op" + (message.patches.length === 1 ? "" : "s") + " · " + paths.join(", "));
+      render();
+    } else if (message.type === "ASSET") {
+      var hash = message.asset.hash;
+      assetVersions[hash] = (assetVersions[hash] || 0) + 1;
+      logActivity("ASSET", bytes, message.asset.type + " · " + hash.slice(0, 12) + "…");
+      // Force image backgrounds that reference this asset to refetch it.
+      Array.prototype.forEach.call(canvas.querySelectorAll(".ir"), function (element) { element.__css = null; });
+      render();
+    } else if (message.type === "PING") {
+      socket.send(JSON.stringify({ id: messageId(), timestamp: Date.now(), type: "PONG" }));
+    }
+    updateStats();
+  }
+
+  function connect() {
+    setStatus("connecting", "Connecting…");
+    var scheme = location.protocol === "https:" ? "wss://" : "ws://";
+    socket = new WebSocket(scheme + location.host);
+    socket.onopen = function () {
+      reconnectDelay = 500;
+      setStatus("connected", "Connected");
+      sendHello();
+    };
+    socket.onmessage = function (event) {
+      try {
+        handleMessage(String(event.data));
+      } catch (error) {
+        console.error("FigmaBridge preview: failed to handle message", error);
+      }
+    };
+    socket.onclose = function () {
+      setStatus("", "Daemon offline, retrying…");
+      setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+    };
+  }
+
+  // ---------------------------------------------------------------------
+  // Controls
+  // ---------------------------------------------------------------------
+
+  function toggle(id, onChange) {
+    var button = document.getElementById(id);
+    button.addEventListener("click", function () {
+      var pressed = button.getAttribute("aria-pressed") !== "true";
+      button.setAttribute("aria-pressed", String(pressed));
+      onChange(pressed);
+    });
+  }
+
+  toggle("fitBtn", function (on) { options.fit = on; fit(); });
+  toggle("flashBtn", function (on) { options.flash = on; });
+  toggle("themeBtn", function (on) { stage.classList.toggle("light", on); });
+  toggle("sideBtn", function (on) { document.getElementById("side").hidden = !on; fit(); });
+  window.addEventListener("resize", fit);
+
+  // Exposed for automated checks of the preview itself.
+  window.__figmabridge = { getDocument: function () { return doc; }, stats: stats };
+
+  render();
+  connect();
+})();
+</script>
+</body>
+</html>

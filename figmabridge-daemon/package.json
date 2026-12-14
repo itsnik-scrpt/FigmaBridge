@@ -8,22 +8,27 @@
     "figmabridge-daemon": "dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "preview"
   ],
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "start": "node dist/index.js",
-    "dev": "tsc && node dist/index.js"
+    "dev": "tsc && node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "chokidar": "^3.6.0",
-    "sharp": "^0.33.4",
+    "sharp": "^0.33.5",
     "ws": "^8.17.0"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/ws": "^8.5.10",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "vitest": "^3.2.7"
   },
   "engines": {
     "node": ">=18"

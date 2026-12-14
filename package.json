@@ -14,7 +14,13 @@
     "build:core": "npm run build -w figmabridge-core",
     "build:plugin": "npm run build -w figmabridge-plugin",
     "build:daemon": "npm run build -w figmabridge-daemon",
-    "start:daemon": "npm run start -w figmabridge-daemon"
+    "start:daemon": "npm run start -w figmabridge-daemon",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "sync:vendored": "node scripts/sync-vendored.js",
+    "check:vendored": "node scripts/sync-vendored.js --check",
+    "demo": "npm run build && node demo/run.js",
+    "check:demo": "node demo/run.js --check"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -29,5 +35,8 @@
     "hot-reload",
     "websocket",
     "design-tokens"
-  ]
+  ],
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
 }

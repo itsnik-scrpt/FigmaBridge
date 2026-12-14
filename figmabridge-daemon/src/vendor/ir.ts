@@ -45,6 +45,12 @@ export interface IRPadding {
   left: number;
 }
 
+/** A 2D offset in pixels. */
+export interface IRPosition {
+  x: number;
+  y: number;
+}
+
 export interface IRLayout {
   mode: IRLayoutMode;
   primaryAxisAlign: IRPrimaryAxisAlign;
@@ -57,6 +63,12 @@ export interface IRLayout {
   itemSpacing: number;
   counterAxisSpacing?: number;
   layoutWrap: IRLayoutWrap;
+  /**
+   * Offset of the node's top-left corner from its parent's top-left corner,
+   * in pixels. Receivers use it to place children of a parent whose layout
+   * mode is "NONE"; it is ignored inside auto-layout parents.
+   */
+  position?: IRPosition;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +287,7 @@ export interface IRImageRef {
 // Assets
 // ---------------------------------------------------------------------------
 
-export type IRAssetType = "PNG" | "SVG" | "WEBP" | "KTX2" | "FONT";
+export type IRAssetType = "PNG" | "JPEG" | "SVG" | "WEBP" | "KTX2" | "FONT";
 
 export interface IRAsset {
   hash: string;
@@ -327,6 +339,39 @@ export interface IRNode {
   image?: IRImageRef;
   componentKey?: string;
   variantProperties?: Record<string, string>;
+  /** "BUTTON" when the node was recognised as something the user clicks. */
+  role?: "BUTTON";
+  /** True when the node clips its children to its bounds and corner radius. */
+  clipsContent?: boolean;
+  /** Prototype links (clicks only). */
+  interactions?: Array<{
+    trigger: "ON_CLICK";
+    action: "NAVIGATE" | "OVERLAY" | "BACK" | "CLOSE_OVERLAY" | "OPEN_URL" | "EVENT" | "SET_VISIBILITY" | "OPEN_LEVEL" | "QUIT";
+    destinationId?: string;
+    destinationName?: string;
+    url?: string;
+    eventName?: string;
+    targetId?: string;
+    targetName?: string;
+    visibility?: "SHOW" | "HIDE" | "TOGGLE";
+    levelName?: string;
+  }>;
+  /** Events, actions and flow wired together (see figmabridge-core/src/ir.ts). */
+  logic?: {
+    nodes: Array<{
+      id: string;
+      x: number;
+      y: number;
+      event?: "CLICKED" | "PRESSED" | "RELEASED" | "HOVERED" | "UNHOVERED";
+      action?: NonNullable<IRNode["interactions"]>[number];
+      delay?: number;
+      sequence?: number;
+      print?: string;
+    }>;
+    links: Array<{ from: string; fromPin: string; to: string }>;
+  };
+  /** Looks for other interaction states, from the component's variants. */
+  stateStyles?: { hovered?: IRStyle; pressed?: IRStyle; disabled?: IRStyle };
   constraints: IRConstraints;
 }
 

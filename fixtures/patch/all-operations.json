@@ -1,0 +1,66 @@
+{
+  "description": "every RFC 6902 operation, including copy from a nested path and an appending add",
+  "before": {
+    "list": [
+      "a",
+      "b"
+    ],
+    "map": {
+      "x/y": 1,
+      "keep": true
+    },
+    "n": 1
+  },
+  "patch": [
+    {
+      "op": "test",
+      "path": "/n",
+      "value": 1
+    },
+    {
+      "op": "add",
+      "path": "/list/-",
+      "value": "c"
+    },
+    {
+      "op": "add",
+      "path": "/list/0",
+      "value": "first"
+    },
+    {
+      "op": "copy",
+      "from": "/map",
+      "path": "/copy"
+    },
+    {
+      "op": "move",
+      "from": "/list/1",
+      "path": "/moved"
+    },
+    {
+      "op": "replace",
+      "path": "/map/x~1y",
+      "value": 2
+    },
+    {
+      "op": "remove",
+      "path": "/n"
+    }
+  ],
+  "after": {
+    "list": [
+      "first",
+      "b",
+      "c"
+    ],
+    "map": {
+      "x/y": 2,
+      "keep": true
+    },
+    "copy": {
+      "x/y": 1,
+      "keep": true
+    },
+    "moved": "a"
+  }
+}

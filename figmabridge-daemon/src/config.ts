@@ -4,7 +4,7 @@
  * Resolution order (highest precedence last-wins, applied in this order):
  *   1. Hard-coded defaults.
  *   2. Environment variables (FIGMABRIDGE_PORT, FIGMABRIDGE_CACHE_DIR).
- *   3. CLI arguments (--port, --cache-dir, --no-webp).
+ *   3. CLI arguments (--port, --cache-dir, --webp, --no-webp).
  *
  * All numeric/boolean values are validated; invalid values throw a
  * descriptive ConfigError so the daemon fails fast on startup instead of
@@ -47,7 +47,7 @@ function defaultConfig(): DaemonConfig {
     cacheDir: defaultCacheDir(),
     maxPayloadBytes: 32 * 1024 * 1024,
     heartbeatIntervalMs: 10_000,
-    enableWebpConversion: true,
+    enableWebpConversion: false,
     webpQuality: 85,
   };
 }
@@ -94,7 +94,8 @@ function applyEnvOverrides(base: DaemonConfig, env: NodeJS.ProcessEnv): DaemonCo
  * object. Does not mutate `base`. Supported flags:
  *   --port <number>          (also accepts --port=<number>)
  *   --cache-dir <path>       (also accepts --cache-dir=<path>)
- *   --no-webp                disables WebP conversion
+ *   --webp                   re-encodes PNG/JPEG assets as WebP before forwarding
+ *   --no-webp                disables WebP conversion (the default)
  */
 function applyCliOverrides(base: DaemonConfig, argv: string[]): DaemonConfig {
   const config: DaemonConfig = { ...base };
@@ -102,6 +103,10 @@ function applyCliOverrides(base: DaemonConfig, argv: string[]): DaemonConfig {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
 
+    if (arg === "--webp") {
+      config.enableWebpConversion = true;
+      continue;
+    }
     if (arg === "--no-webp") {
       config.enableWebpConversion = false;
       continue;

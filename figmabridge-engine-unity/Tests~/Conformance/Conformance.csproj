@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the Unity package's IR parser and JSON Patch implementation (the
+    engine-independent part of the receiver) against the shared fixtures in
+    /fixtures, outside Unity:
+
+      dotnet run (from this directory)
+
+    UnityStubs.cs stands in for the few UnityEngine types those files use.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>CS0649;CS0414</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../FigmaBridge/Runtime/IR/*.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+</Project>

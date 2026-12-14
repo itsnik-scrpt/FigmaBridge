@@ -19,7 +19,9 @@
  *   pending log output is flushed before the process exits.
  */
 
+import * as fs from "fs";
 import * as http from "http";
+import * as path from "path";
 import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 
@@ -30,9 +32,25 @@ import type { AssetCache } from "./asset-cache";
 import type { BridgeMessage } from "./vendor/ir";
 import { createMessageId, deserializeMessage, serializeMessage } from "./vendor/ir";
 
-const HANDSHAKE_TIMEOUT_MS = 5000;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
 const HANDSHAKE_TIMEOUT_CLOSE_CODE = 4001;
 const MAX_MISSED_PONGS = 2;
+
+/** The browser preview receiver, served at "/". Resolves from both src/ and dist/. */
+const PREVIEW_HTML_PATH = path.join(__dirname, "..", "preview", "index.html");
+const ASSET_ROUTE = /^\/assets\/([0-9a-f]{64})$/;
+
+/** Optional behavior overrides, primarily for embedding the server in tests or other hosts. */
+export interface BridgeDaemonServerOptions {
+  /** How long a new connection may stay silent before it must have sent HELLO. Defaults to 5000ms. */
+  handshakeTimeoutMs?: number;
+  /**
+   * Whether start() registers SIGINT/SIGTERM handlers that stop the server
+   * and exit the process. Defaults to true; embedders that manage their own
+   * lifecycle should pass false.
+   */
+  installSignalHandlers?: boolean;
+}
 
 interface ConnectionState {
   id: string;
@@ -40,7 +58,7 @@ interface ConnectionState {
   isAlive: boolean;
   missedPongs: number;
   helloReceived: boolean;
-  handshakeTimer: NodeJS.Timeout | null;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
   remoteAddress: string;
 }
 
@@ -68,18 +86,23 @@ function rawDataToUtf8String(data: RawData, _isBinary: boolean): string {
 export class BridgeDaemonServer {
   private wss: WebSocketServer | null = null;
   private httpServer: http.Server | null = null;
-  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly connections: Map<string, ConnectionState> = new Map();
   private readonly log: Logger;
   private shuttingDown = false;
+  private readonly handshakeTimeoutMs: number;
+  private readonly installSignalHandlers: boolean;
 
   constructor(
     private readonly config: DaemonConfig,
     private readonly router: MessageRouter,
     private readonly assetCache: AssetCache,
-    log: Logger = defaultLogger
+    log: Logger = defaultLogger,
+    options: BridgeDaemonServerOptions = {}
   ) {
     this.log = log.child("server");
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
+    this.installSignalHandlers = options.installSignalHandlers ?? true;
   }
 
   /** Starts the HTTP + WebSocket server and begins accepting connections. */
@@ -89,10 +112,7 @@ export class BridgeDaemonServer {
     }
 
     await new Promise<void>((resolve, reject) => {
-      const httpServer = http.createServer((_req, res) => {
-        res.writeHead(200, { "content-type": "text/plain" });
-        res.end("figmabridge-daemon\n");
-      });
+      const httpServer = http.createServer((req, res) => this.handleHttpRequest(req, res));
 
       httpServer.once("error", (err) => reject(err));
 
@@ -111,7 +131,9 @@ export class BridgeDaemonServer {
     });
 
     this.startHeartbeat();
-    this.installShutdownHandlers();
+    if (this.installSignalHandlers) {
+      this.installShutdownHandlers();
+    }
   }
 
   /** Gracefully shuts down: closes all clients (code 1001), stops timers/watchers, and closes the server. */
@@ -156,8 +178,79 @@ export class BridgeDaemonServer {
     this.httpServer = null;
   }
 
+  /**
+   * The TCP port the server is actually bound to, or null when not running.
+   * Differs from `config.port` when that is 0 (OS-assigned ephemeral port).
+   */
+  getPort(): number | null {
+    const address = this.httpServer?.address();
+    return address && typeof address === "object" ? address.port : null;
+  }
+
   getActiveConnectionCount(): number {
     return this.connections.size;
+  }
+
+  /**
+   * Plain HTTP on the WebSocket port, read-only:
+   *   GET /                the browser preview receiver
+   *   GET /assets/<hash>   a cached asset's bytes, by SHA-256
+   *   GET /health          liveness banner
+   */
+  private handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const send = (status: number, contentType: string, body: string | Buffer): void => {
+      res.writeHead(status, {
+        "content-type": contentType,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(req.method === "HEAD" ? undefined : body);
+    };
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      send(405, "text/plain", "method not allowed\n");
+      return;
+    }
+
+    const pathname = (req.url ?? "/").split("?")[0];
+
+    if (pathname === "/health") {
+      send(200, "text/plain", "figmabridge-daemon\n");
+      return;
+    }
+
+    if (pathname === "/" || pathname === "/index.html") {
+      fs.readFile(PREVIEW_HTML_PATH, (err, html) => {
+        if (err) {
+          this.log.error("failed to read preview page", { error: err.message });
+          send(500, "text/plain", "preview page is unavailable\n");
+          return;
+        }
+        send(200, "text/html; charset=utf-8", html);
+      });
+      return;
+    }
+
+    const assetMatch = ASSET_ROUTE.exec(pathname);
+    if (assetMatch) {
+      // Only hashes present in the cache index are served, so the request
+      // path never reaches the filesystem directly.
+      const record = this.assetCache.get(assetMatch[1]);
+      if (!record) {
+        send(404, "text/plain", "asset not found\n");
+        return;
+      }
+      fs.readFile(record.filePath, (err, data) => {
+        if (err) {
+          send(404, "text/plain", "asset not found\n");
+          return;
+        }
+        send(200, record.mimeType, data);
+      });
+      return;
+    }
+
+    send(404, "text/plain", "not found\n");
   }
 
   private handleConnection(socket: WebSocket, req: http.IncomingMessage): void {
@@ -188,12 +281,15 @@ export class BridgeDaemonServer {
       if (!state.helloReceived) {
         this.log.warn("handshake timeout; closing connection", { clientId: id });
         try {
-          socket.close(HANDSHAKE_TIMEOUT_CLOSE_CODE, "handshake timeout: HELLO not received within 5s");
+          socket.close(
+            HANDSHAKE_TIMEOUT_CLOSE_CODE,
+            `handshake timeout: HELLO not received within ${this.handshakeTimeoutMs / 1000}s`
+          );
         } catch {
           socket.terminate();
         }
       }
-    }, HANDSHAKE_TIMEOUT_MS);
+    }, this.handshakeTimeoutMs);
 
     socket.on("pong", () => {
       state.isAlive = true;
@@ -297,7 +393,7 @@ export class BridgeDaemonServer {
   }
 
   private startHeartbeat(): void {
-    this.heartbeatTimer = setInterval(() => {
+    const timer = setInterval(() => {
       for (const state of this.connections.values()) {
         if (!state.isAlive) {
           state.missedPongs += 1;
@@ -321,9 +417,9 @@ export class BridgeDaemonServer {
       }
     }, this.config.heartbeatIntervalMs);
 
-    if (typeof this.heartbeatTimer.unref === "function") {
-      this.heartbeatTimer.unref();
-    }
+    this.heartbeatTimer = timer;
+    // The heartbeat alone should not keep the process alive.
+    (timer as { unref?: () => void }).unref?.();
   }
 
   private clearHandshakeTimer(state: ConnectionState): void {

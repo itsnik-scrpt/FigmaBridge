@@ -102,10 +102,10 @@ The Figma plugin API splits a plugin into two isolated JavaScript contexts:
 This is not a FigmaBridge design choice — it is a Figma platform constraint — but
 it dictates the plugin's internal architecture: `extractor.ts` and `main.ts` run
 on the main thread and can only communicate outward via
-`figma.ui.postMessage()`; `ws-client.ts` / `ui.html` run in the iframe and own the
-actual socket (`BridgeSocketClient` in `ws-client.ts`). The comment in
-`ws-client.ts` is explicit about this being duplicated as inline JS in `ui.html`
-because Figma's iframe cannot load an externally bundled `<script src>`.
+`figma.ui.postMessage()`; `ui.ts` runs in the iframe and owns the actual
+socket (`BridgeSocketClient` in `ws-client.ts`). Figma's iframe cannot load an
+external `<script src>`, so `build.js` bundles `ui.ts` and inlines the result
+into `dist/ui.html`.
 
 Because the plugin cannot reach the network directly from the privileged thread,
 **every** design mutation must cross a `postMessage` boundary before it can reach
@@ -194,9 +194,10 @@ state, not an edge case:
   OS would otherwise notice; see [Threading & liveness](#5-threading-model-per-module)
   and `protocol.md` for exact timings.
 
-Because the daemon always holds the last `FULL_SYNC` (`MessageRouter.latestFullSync`),
+Because the daemon always holds the current document (the last `FULL_SYNC` with
+later patches applied, via `MessageRouter.getLatestFullSync()`),
 a newly (re)connected engine client is brought up to date immediately on HELLO
-(`handleHello` sends `latestFullSync` to any client that identifies as `ENGINE`)
+(`handleHello` sends it, plus its cached assets, to any client that identifies as `ENGINE`)
 rather than waiting for the next Figma edit — reconnection is a **replay of known
 state**, not a race against the next change event.
 
@@ -225,13 +226,10 @@ IR protocol": any receiver that can parse `FigmaBridgeIR.v1.json`-shaped JSON an
 speak the wire protocol in `protocol.md` can join the same daemon without any
 plugin or daemon changes.
 
-Note: the Figma plugin's internal `ir-types.ts` and inline extraction logic use
-field names/enums (e.g. image scale mode `CROP`) that are close to, but not
-byte-identical with, the canonical `figmabridge-core` IR (e.g. `TILE`). The
-daemon and Unity receiver validate/parse against the canonical schema; any
-extractor-side divergence should be treated as a bug against the `figmabridge-core`
-contract, not a second dialect. See `ir-schema.md` for the canonical field
-tables.
+The Figma plugin's `ir-types.ts` and the daemon's `vendor/diff.ts` are
+generated copies of the `figmabridge-core` sources (`npm run sync:vendored`;
+CI fails if they are stale), and the plugin's tests validate the extractor's
+output against the canonical schema.
 
 ## 5. WebSocket topology
 
@@ -261,15 +259,15 @@ tables.
 - **Multiple documents share one daemon.** `PatchEngine` and `MessageRouter`
   key state by `documentId`, so a single daemon instance can, in principle,
   multiplex several Figma documents' state simultaneously (though
-  `latestFullSync` in `MessageRouter` currently tracks only the single most
-  recent `FULL_SYNC` seen from any plugin — see `message-router.ts`).
+  `MessageRouter` currently replays only the most recently synced document
+  to a newly connected engine — see `message-router.ts`).
 
 ## 6. Threading model per module
 
 | Module | Thread(s) | Notes |
 |---|---|---|
 | `figmabridge-plugin` main thread | Figma's sandboxed JS main thread | Owns `figma.*` document access; no network/DOM. Runs `extractor.ts`, `main.ts`. Single-threaded, event-driven (`documentchange`, `selectionchange`, `currentpagechange`). |
-| `figmabridge-plugin` UI thread | Sandboxed iframe (browser JS) | Owns `BridgeSocketClient` (`ws-client.ts`) and `ui.html`'s inline reimplementation. Single-threaded browser event loop; talks to main thread only via `postMessage`. |
+| `figmabridge-plugin` UI thread | Sandboxed iframe (browser JS) | Owns `BridgeSocketClient` (`ws-client.ts`), bundled into `ui.html` (no second implementation. Single-threaded browser event loop; talks to main thread only via `postMessage`. |
 | `figmabridge-daemon` | Single Node.js event loop | Everything (`server.ts`, `message-router.ts`, `patch-engine.ts`, `asset-cache.ts`) runs on one thread. `PatchEngine` comments explicitly rely on this: "no awaits occur between reading and writing `documents`" to guarantee no interleaved partial updates per `documentId`. Filesystem/network I/O (asset downloads, `sharp` conversion) is async but does not require additional synchronization because of the single-threaded execution model. |
 | `figmabridge-engine-unity` receiver thread | One dedicated background `Thread` per `FigmaBridgeReceiver` instance | Owns the `ClientWebSocket`, the receive loop, JSON parsing (`IRDocumentParser`), and JSON-Patch application (`JsonPatch.Apply`). Never touches Unity APIs directly. |
 | `figmabridge-engine-unity` main thread | Unity's main/player thread | Drains `_mainThreadQueue` in `Update()` (capped at 256 actions/frame), owns all `VisualElement` mutation via `IRToUIElementsParser` and `HotReloadDiffer`. |

@@ -4,14 +4,23 @@
  * ------------------------------------------------------------------------
  * Routing rules:
  *  - HELLO            -> reply ACK to the sender; classify client as
- *                        PLUGIN or ENGINE based on clientType.
+ *                        PLUGIN or ENGINE based on clientType. An engine
+ *                        then receives the current document as a FULL_SYNC,
+ *                        followed by an ASSET for each of its cached assets
+ *                        (re-sending HELLO is how an engine asks to resync).
  *  - PING             -> reply PONG to the sender.
- *  - FULL_SYNC (plugin) -> store as latest state, broadcast to all engines.
- *  - PATCH (plugin)     -> broadcast to all engines.
- *  - ASSET (plugin)     -> hand off to AssetCache for storage (and
- *                          optional WebP conversion), then forward an
- *                          updated ASSET message (with localPath set, and
- *                          dataBase64 stripped) to all engines.
+ *  - FULL_SYNC (plugin) -> becomes the new baseline for its documentId.
+ *                          Engines that already hold the previous baseline
+ *                          receive only a PATCH with the difference (nothing
+ *                          at all if the document is unchanged); engines
+ *                          that do not receive the FULL_SYNC itself.
+ *  - PATCH (plugin)     -> applied to the baseline, then relayed to engines
+ *                          holding that baseline. A PATCH that does not
+ *                          apply is rejected with ACK {ok:false}.
+ *  - ASSET (plugin)     -> verified against its SHA-256, stored in the
+ *                          AssetCache (optionally re-encoded as WebP), then
+ *                          forwarded to all engines with localPath set and
+ *                          dataBase64 stripped.
  *
  * Backpressure: before sending to any client, if the underlying socket's
  * `bufferedAmount` exceeds 8MB, the client is dropped (closed) and an
@@ -38,6 +47,7 @@ import type {
 import { createMessageId, serializeMessage } from "./vendor/ir";
 import { AssetCache } from "./asset-cache";
 import { Logger, logger as defaultLogger } from "./logger";
+import { PatchEngine } from "./patch-engine";
 
 const BACKPRESSURE_LIMIT_BYTES = 8 * 1024 * 1024;
 
@@ -53,12 +63,27 @@ export interface ClientHandle {
   socket: RoutableSocket;
   clientType: BridgeClientType | null;
   clientName: string | null;
+  /**
+   * documentIds for which this client holds the daemon's current baseline
+   * (it was sent a FULL_SYNC and every PATCH since). Only meaningful for
+   * engines.
+   */
+  syncedDocuments: Set<string>;
+}
+
+export interface MessageRouterOptions {
+  /** Baseline store shared with the rest of the daemon. A private one is created when omitted. */
+  patchEngine?: PatchEngine;
+  /** Re-encode PNG/JPEG assets as WebP before caching and forwarding. Defaults to false. */
+  enableWebpConversion?: boolean;
+  /** WebP quality (1-100) used when conversion is enabled. Defaults to 85. */
+  webpQuality?: number;
 }
 
 export interface MessageRouterEvents {
-  /** Emitted whenever a plugin FULL_SYNC has been received, before broadcasting. */
+  /** Emitted whenever a plugin FULL_SYNC has been accepted as the new baseline, before engines are updated. */
   fullSyncReceived: (documentId: string, message: FullSyncMessage) => void;
-  /** Emitted whenever a plugin PATCH has been received, before broadcasting. */
+  /** Emitted whenever a plugin PATCH has been applied to the baseline, before it is relayed. */
   patchReceived: (message: PatchMessage) => void;
   /** Emitted after an asset has been stored and the outgoing ASSET message prepared. */
   assetStored: (message: AssetMessage) => void;
@@ -78,19 +103,33 @@ export declare interface MessageRouter {
 export class MessageRouter extends EventEmitter {
   private readonly clients: Map<string, ClientHandle> = new Map();
   private readonly log: Logger;
-  private latestFullSync: FullSyncMessage | null = null;
+  private readonly patchEngine: PatchEngine;
+  private readonly enableWebpConversion: boolean;
+  private readonly webpQuality: number;
+  /** documentId of the most recent FULL_SYNC; the document new engines are given. */
+  private currentDocumentId: string | null = null;
 
   constructor(
     private readonly assetCache: AssetCache,
-    log: Logger = defaultLogger
+    log: Logger = defaultLogger,
+    options: MessageRouterOptions = {}
   ) {
     super();
     this.log = log.child("router");
+    this.patchEngine = options.patchEngine ?? new PatchEngine(log);
+    this.enableWebpConversion = options.enableWebpConversion ?? false;
+    this.webpQuality = options.webpQuality ?? 85;
   }
 
   /** Registers a newly connected socket before its HELLO handshake completes. */
   registerClient(id: string, socket: RoutableSocket): ClientHandle {
-    const handle: ClientHandle = { id, socket, clientType: null, clientName: null };
+    const handle: ClientHandle = {
+      id,
+      socket,
+      clientType: null,
+      clientName: null,
+      syncedDocuments: new Set(),
+    };
     this.clients.set(id, handle);
     this.emit("clientRegistered", handle);
     return handle;
@@ -118,9 +157,20 @@ export class MessageRouter extends EventEmitter {
     return this.listClients().filter((c) => c.clientType === "PLUGIN");
   }
 
-  /** The most recent FULL_SYNC message received from any plugin, if any. */
+  /**
+   * A FULL_SYNC carrying the current document as the daemon knows it: the
+   * most recent plugin FULL_SYNC with every later PATCH applied. Null until
+   * a plugin has synced, or after a failed PATCH invalidated the baseline.
+   */
   getLatestFullSync(): FullSyncMessage | null {
-    return this.latestFullSync;
+    if (this.currentDocumentId === null) {
+      return null;
+    }
+    const document = this.patchEngine.getState(this.currentDocumentId);
+    if (document === null) {
+      return null;
+    }
+    return { id: createMessageId(), timestamp: Date.now(), type: "FULL_SYNC", document };
   }
 
   /**
@@ -181,11 +231,41 @@ export class MessageRouter extends EventEmitter {
     };
     this.sendTo(client, ack);
 
-    // A newly connected engine should immediately receive the latest
-    // known state, if any, so it doesn't have to wait for the next
-    // plugin-originated change.
-    if (message.clientType === "ENGINE" && this.latestFullSync) {
-      this.sendTo(client, this.latestFullSync);
+    // An engine that says HELLO (for the first time, or again to request a
+    // resync) starts from scratch: it immediately receives the current
+    // document, if any, so it doesn't have to wait for the next change.
+    client.syncedDocuments.clear();
+    if (message.clientType === "ENGINE") {
+      const current = this.getLatestFullSync();
+      if (current) {
+        this.sendTo(client, current);
+        client.syncedDocuments.add(current.document.documentId);
+        this.replayAssets(client, current);
+      }
+    }
+  }
+
+  /**
+   * Sends `client` an ASSET message for every asset `sync`'s document
+   * lists that is already in the cache, so an engine that connects after
+   * the plugin uploaded the images still learns where they are.
+   */
+  private replayAssets(client: ClientHandle, sync: FullSyncMessage): void {
+    for (const asset of sync.document.assets) {
+      const record = this.assetCache.get(asset.hash);
+      if (!record) continue;
+      const message: AssetMessage = {
+        id: createMessageId(),
+        timestamp: Date.now(),
+        type: "ASSET",
+        asset: {
+          ...asset,
+          type: record.type as AssetMessage["asset"]["type"],
+          mimeType: record.mimeType,
+          localPath: path.resolve(record.filePath),
+        },
+      };
+      this.sendTo(client, message);
     }
   }
 
@@ -203,9 +283,33 @@ export class MessageRouter extends EventEmitter {
       this.log.warn("ignoring FULL_SYNC from non-plugin client", { clientId: client.id });
       return;
     }
-    this.latestFullSync = message;
-    this.emit("fullSyncReceived", message.document.documentId, message);
-    this.broadcastToEngines(message);
+
+    const documentId = message.document.documentId;
+    const hadBaseline = this.patchEngine.getState(documentId) !== null;
+    const delta = this.patchEngine.computeDelta(documentId, message.document);
+    this.currentDocumentId = documentId;
+    this.emit("fullSyncReceived", documentId, message);
+
+    for (const engine of this.listEngineClients()) {
+      if (hadBaseline && engine.syncedDocuments.has(documentId)) {
+        // This engine already holds the previous baseline: the difference
+        // is all it needs, and an unchanged document needs nothing.
+        if (delta.patches.length > 0) {
+          const patch: PatchMessage = {
+            id: createMessageId(),
+            timestamp: Date.now(),
+            type: "PATCH",
+            documentId,
+            baseVersion: delta.baseVersion,
+            patches: delta.patches,
+          };
+          this.sendTo(engine, patch);
+        }
+      } else {
+        this.sendTo(engine, message);
+        engine.syncedDocuments.add(documentId);
+      }
+    }
   }
 
   private handlePatch(client: ClientHandle, message: PatchMessage): void {
@@ -213,8 +317,42 @@ export class MessageRouter extends EventEmitter {
       this.log.warn("ignoring PATCH from non-plugin client", { clientId: client.id });
       return;
     }
+
+    try {
+      this.patchEngine.apply(message.documentId, message.patches);
+    } catch (err) {
+      // The daemon's baseline and the plugin's have diverged (or there never
+      // was one). Engines share the daemon's baseline, so the patch would
+      // fail for them too: drop it, forget the baseline, and tell the plugin
+      // so it can send a fresh FULL_SYNC.
+      const error = err instanceof Error ? err.message : String(err);
+      this.log.warn("rejecting PATCH that does not apply; resetting document state", {
+        clientId: client.id,
+        documentId: message.documentId,
+        error,
+      });
+      this.patchEngine.reset(message.documentId);
+      for (const other of this.clients.values()) {
+        other.syncedDocuments.delete(message.documentId);
+      }
+      const ack: AckMessage = {
+        id: createMessageId(),
+        timestamp: Date.now(),
+        type: "ACK",
+        messageId: message.id,
+        ok: false,
+        error: `${error}; send a FULL_SYNC to resynchronize`,
+      };
+      this.sendTo(client, ack);
+      return;
+    }
+
     this.emit("patchReceived", message);
-    this.broadcastToEngines(message);
+    for (const engine of this.listEngineClients()) {
+      if (engine.syncedDocuments.has(message.documentId)) {
+        this.sendTo(engine, message);
+      }
+    }
   }
 
   private async handleAsset(client: ClientHandle, message: AssetMessage): Promise<void> {
@@ -233,11 +371,22 @@ export class MessageRouter extends EventEmitter {
         throw new Error("ASSET message has neither dataBase64 nor url");
       }
 
-      if (message.asset.type === "PNG") {
-        data = await this.assetCache.convertToWebP(data);
+      // The declared hash always describes the bytes the plugin sent, so it
+      // is checked before any re-encoding and stays the asset's identity.
+      this.assetCache.verify(message.asset.hash, data);
+
+      let storedType: string = message.asset.type;
+      let derived = false;
+      if (this.enableWebpConversion && (storedType === "PNG" || storedType === "JPEG")) {
+        const converted = await this.assetCache.convertToWebP(data, this.webpQuality);
+        if (converted !== data) {
+          data = converted;
+          storedType = "WEBP";
+          derived = true;
+        }
       }
 
-      const record = await this.assetCache.store(message.asset.hash, data, message.asset.type);
+      const record = await this.assetCache.store(message.asset.hash, data, storedType, { derived });
 
       const outgoing: AssetMessage = {
         id: createMessageId(),
@@ -245,6 +394,7 @@ export class MessageRouter extends EventEmitter {
         type: "ASSET",
         asset: {
           ...message.asset,
+          type: storedType as AssetMessage["asset"]["type"],
           localPath: path.resolve(record.filePath),
           mimeType: record.mimeType,
         },

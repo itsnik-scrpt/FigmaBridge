@@ -1,459 +1,571 @@
+// GENERATED FILE - DO NOT EDIT.
+// Copied from figmabridge-core/src/diff.ts by scripts/sync-vendored.js.
+// Edit the core file, then run `npm run sync:vendored`.
+
 /**
- * Vendored pure-TS JSON diff / RFC 6902 JSON Patch implementation.
- * ------------------------------------------------------------------------
- * Fresh, equivalent implementation of the diff/patch utilities provided by
- * `figmabridge-core`. Vendored here so figmabridge-daemon can be built and
- * typechecked independently of the core package.
+ * Pure, dependency-free structural JSON diff/patch utilities producing and
+ * consuming RFC 6902 JSON-Patch operations.
  *
- * - diffJson(oldValue, newValue): computes a minimal set of RFC 6902
- *   operations (add/remove/replace) that transform oldValue into newValue.
- *   Arrays are diffed positionally with a simple LCS-based algorithm to
- *   avoid pathological replace-everything diffs; objects are diffed by key.
- * - applyJsonPatch(document, patches): applies RFC 6902 operations
- *   (add/remove/replace/move/copy/test) to a deep clone of `document` and
- *   returns the resulting value. Throws on malformed pointers or failed
- *   "test" operations.
+ * Diff algorithm
+ * --------------
+ * Objects (plain, non-array, non-null) are diffed key by key:
+ *   - keys present only in `oldVal`  -> "remove"
+ *   - keys present only in `newVal`  -> "add"
+ *   - keys present in both with different values -> recurse (or "replace"
+ *     when the values are not both diffable containers of the same kind)
+ *
+ * Arrays are diffed using a deterministic, LCS-free "common prefix / common
+ * suffix trim" strategy rather than a true longest-common-subsequence diff:
+ *   1. Walk from the start of both arrays while elements are deep-equal,
+ *      recording the length of this common prefix.
+ *   2. Walk from the end of both arrays (excluding indices already claimed
+ *      by the prefix) while elements are deep-equal, recording the length
+ *      of this common suffix.
+ *   3. Whatever remains between the prefix and suffix in each array is the
+ *      "middle" region. If both middles are empty, the arrays are equal. If
+ *      only one middle is non-empty, elements are added/removed at the
+ *      prefix boundary. If both middles are non-empty, each overlapping
+ *      index is replaced (recursively, so nested objects still get minimal
+ *      diffs) and any length difference is handled by trailing add/remove
+ *      ops. This is not minimal in the general case (it will not detect
+ *      moves or reorderings the way a true LCS/Myers diff would), but it is
+ *      simple, fully deterministic, dependency-free, and always produces a
+ *      correct, replayable patch.
+ *
+ * All primitive value changes become "replace" ops. `test` ops are only
+ * emitted when the caller opts in via `{ emitTestOps: true }`, in which case
+ * a "test" op (asserting the prior value) is inserted immediately before
+ * every "replace" and "remove" op.
+ *
+ * Both `diffJson` and `applyJsonPatch` are pure: inputs are deep-cloned
+ * before use and are never mutated.
  */
 
-import type { JsonPatchOperation, JsonPatchOp } from "./ir";
+import type { JsonPatchOperation } from "./ir";
 
 // ---------------------------------------------------------------------------
-// JSON Pointer (RFC 6901) helpers
+// Utilities
 // ---------------------------------------------------------------------------
 
-/** Escapes a single reference token per RFC 6901 (~ -> ~0, / -> ~1). */
-function escapeToken(token: string): string {
-  return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-/** Unescapes a single reference token per RFC 6901 (~1 -> /, ~0 -> ~). */
-function unescapeToken(token: string): string {
-  return token.replace(/~1/g, "/").replace(/~0/g, "~");
-}
-
-/** Splits a JSON Pointer string into unescaped reference tokens. */
-function parsePointer(pointer: string): string[] {
-  if (pointer === "") return [];
-  if (!pointer.startsWith("/")) {
-    throw new Error(`Invalid JSON Pointer: '${pointer}' must be empty or start with '/'`);
-  }
-  return pointer
-    .split("/")
-    .slice(1)
-    .map(unescapeToken);
-}
-
-/** Builds a JSON Pointer string from a parent pointer and a child token. */
-function joinPointer(parent: string, token: string | number): string {
-  return `${parent}/${escapeToken(String(token))}`;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
+/** Deep-clones any JSON-compatible value (objects, arrays, primitives). */
 function deepClone<T>(value: T): T {
-  if (value === undefined) return value;
-  return JSON.parse(JSON.stringify(value)) as T;
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => deepClone(item)) as unknown as T;
+  }
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    result[key] = deepClone((value as Record<string, unknown>)[key]);
+  }
+  return result as T;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== typeof b) return false;
-  if (a === null || b === null) return a === b;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b)) return false;
-    if (a.length !== b.length) return false;
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== typeof b) {
+    return false;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) {
+      return false;
+    }
     for (let i = 0; i < a.length; i++) {
-      if (!deepEqual(a[i], b[i])) return false;
+      if (!deepEqual(a[i], b[i])) {
+        return false;
+      }
     }
     return true;
   }
-  if (isObject(a) && isObject(b)) {
+  if (isPlainObject(a) && isPlainObject(b)) {
     const aKeys = Object.keys(a);
     const bKeys = Object.keys(b);
-    if (aKeys.length !== bKeys.length) return false;
+    if (aKeys.length !== bKeys.length) {
+      return false;
+    }
     for (const key of aKeys) {
-      if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
-      if (!deepEqual(a[key], b[key])) return false;
+      if (!Object.prototype.hasOwnProperty.call(b, key)) {
+        return false;
+      }
+      if (!deepEqual(a[key], b[key])) {
+        return false;
+      }
     }
     return true;
+  }
+  // Different container kinds (e.g. array vs object) or primitives that
+  // failed strict equality (e.g. NaN handled below).
+  if (typeof a === "number" && typeof b === "number") {
+    return Number.isNaN(a) && Number.isNaN(b);
   }
   return false;
 }
 
+/** Escapes a single reference-token per RFC 6901 (~ -> ~0, / -> ~1). */
+function escapeToken(token: string): string {
+  return token.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+/** Unescapes a single reference-token per RFC 6901 (~1 -> /, ~0 -> ~). */
+function unescapeToken(token: string): string {
+  return token.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
+function joinPointer(basePath: string, token: string | number): string {
+  return `${basePath}/${escapeToken(String(token))}`;
+}
+
+/** Splits an RFC 6901 JSON pointer into its unescaped reference tokens. */
+function parsePointer(pointer: string): string[] {
+  if (pointer === "") {
+    return [];
+  }
+  if (!pointer.startsWith("/")) {
+    throw new Error(
+      `Invalid JSON pointer "${pointer}": pointers must be empty or start with "/"`
+    );
+  }
+  return pointer
+    .split("/")
+    .slice(1)
+    .map((segment) => unescapeToken(segment));
+}
+
 // ---------------------------------------------------------------------------
-// Navigation for apply
+// Diff
 // ---------------------------------------------------------------------------
 
-interface Located {
-  parent: unknown;
-  key: string | number | null;
+export interface DiffJsonOptions {
+  /**
+   * When true, a "test" op asserting the previous value is inserted
+   * immediately before every "replace" and "remove" op. Defaults to false.
+   */
+  emitTestOps?: boolean;
 }
 
 /**
- * Resolves the parent container and final key/index for a JSON Pointer
- * against `root`, creating intermediate access as needed for reads.
- * Returns key === null when pointer is the root ("").
+ * Computes a deterministic RFC 6902 JSON-Patch that transforms `oldDoc` into
+ * `newDoc`. See the module-level doc comment for the exact array-diffing
+ * strategy used. Pure: neither argument is mutated.
  */
-function locate(root: unknown, pointer: string): Located {
-  const tokens = parsePointer(pointer);
-  if (tokens.length === 0) {
-    return { parent: null, key: null };
+export function diffJson(
+  oldDoc: unknown,
+  newDoc: unknown,
+  options: DiffJsonOptions = {}
+): JsonPatchOperation[] {
+  const emitTestOps = options.emitTestOps === true;
+  const oldClone = deepClone(oldDoc);
+  const newClone = deepClone(newDoc);
+  const ops: JsonPatchOperation[] = [];
+  diffValue(oldClone, newClone, "", ops, emitTestOps);
+  return ops;
+}
+
+function pushRemove(
+  path: string,
+  priorValue: unknown,
+  ops: JsonPatchOperation[],
+  emitTestOps: boolean
+): void {
+  if (emitTestOps) {
+    ops.push({ op: "test", path, value: deepClone(priorValue) });
   }
-  let current: unknown = root;
+  ops.push({ op: "remove", path });
+}
+
+function pushReplace(
+  path: string,
+  priorValue: unknown,
+  nextValue: unknown,
+  ops: JsonPatchOperation[],
+  emitTestOps: boolean
+): void {
+  if (emitTestOps) {
+    ops.push({ op: "test", path, value: deepClone(priorValue) });
+  }
+  ops.push({ op: "replace", path, value: deepClone(nextValue) });
+}
+
+function pushAdd(
+  path: string,
+  nextValue: unknown,
+  ops: JsonPatchOperation[]
+): void {
+  ops.push({ op: "add", path, value: deepClone(nextValue) });
+}
+
+function diffValue(
+  oldVal: unknown,
+  newVal: unknown,
+  path: string,
+  ops: JsonPatchOperation[],
+  emitTestOps: boolean
+): void {
+  if (deepEqual(oldVal, newVal)) {
+    return;
+  }
+
+  if (Array.isArray(oldVal) && Array.isArray(newVal)) {
+    diffArray(oldVal, newVal, path, ops, emitTestOps);
+    return;
+  }
+
+  if (isPlainObject(oldVal) && isPlainObject(newVal)) {
+    diffObject(oldVal, newVal, path, ops, emitTestOps);
+    return;
+  }
+
+  // Different kinds of value (primitive <-> object/array, or both
+  // primitives that differ, or null <-> non-null): replace wholesale.
+  if (path === "") {
+    // Root replacement cannot be expressed as an "add"/"remove"; RFC 6902
+    // requires at least one path segment for those, so we always use
+    // "replace" at the root.
+    pushReplace(path, oldVal, newVal, ops, emitTestOps);
+    return;
+  }
+  pushReplace(path, oldVal, newVal, ops, emitTestOps);
+}
+
+function diffObject(
+  oldObj: Record<string, unknown>,
+  newObj: Record<string, unknown>,
+  path: string,
+  ops: JsonPatchOperation[],
+  emitTestOps: boolean
+): void {
+  const oldKeys = Object.keys(oldObj);
+  const newKeys = Object.keys(newObj);
+  const newKeySet = new Set(newKeys);
+  const oldKeySet = new Set(oldKeys);
+
+  // Removed keys first (stable order matching old object's key order).
+  for (const key of oldKeys) {
+    if (!newKeySet.has(key)) {
+      pushRemove(joinPointer(path, key), oldObj[key], ops, emitTestOps);
+    }
+  }
+
+  // Keys present in both: recurse.
+  for (const key of oldKeys) {
+    if (newKeySet.has(key)) {
+      diffValue(oldObj[key], newObj[key], joinPointer(path, key), ops, emitTestOps);
+    }
+  }
+
+  // Added keys last (stable order matching new object's key order).
+  for (const key of newKeys) {
+    if (!oldKeySet.has(key)) {
+      pushAdd(joinPointer(path, key), newObj[key], ops);
+    }
+  }
+}
+
+function diffArray(
+  oldArr: unknown[],
+  newArr: unknown[],
+  path: string,
+  ops: JsonPatchOperation[],
+  emitTestOps: boolean
+): void {
+  const oldLen = oldArr.length;
+  const newLen = newArr.length;
+  const maxCommon = Math.min(oldLen, newLen);
+
+  // 1. Common prefix.
+  let prefixLen = 0;
+  while (prefixLen < maxCommon && deepEqual(oldArr[prefixLen], newArr[prefixLen])) {
+    prefixLen++;
+  }
+
+  // 2. Common suffix, not overlapping the prefix already claimed.
+  let suffixLen = 0;
+  const remainingAfterPrefix = maxCommon - prefixLen;
+  while (
+    suffixLen < remainingAfterPrefix &&
+    deepEqual(
+      oldArr[oldLen - 1 - suffixLen],
+      newArr[newLen - 1 - suffixLen]
+    )
+  ) {
+    suffixLen++;
+  }
+
+  const oldMiddle = oldArr.slice(prefixLen, oldLen - suffixLen);
+  const newMiddle = newArr.slice(prefixLen, newLen - suffixLen);
+
+  if (oldMiddle.length === 0 && newMiddle.length === 0) {
+    // Arrays are equal after prefix/suffix trim; nothing left to do.
+    return;
+  }
+
+  const overlap = Math.min(oldMiddle.length, newMiddle.length);
+
+  // Replace overlapping middle elements in place (index-aligned), recursing
+  // so nested object/array changes stay minimal.
+  for (let i = 0; i < overlap; i++) {
+    diffValue(
+      oldMiddle[i],
+      newMiddle[i],
+      joinPointer(path, prefixLen + i),
+      ops,
+      emitTestOps
+    );
+  }
+
+  if (newMiddle.length > oldMiddle.length) {
+    // Extra elements were inserted. Append them at the tail of the middle
+    // region (i.e. immediately before the common suffix), preserving
+    // order, using sequential "add" ops.
+    for (let i = overlap; i < newMiddle.length; i++) {
+      const insertIndex = prefixLen + i;
+      // If we're inserting at (or past) the position where the untouched
+      // suffix begins in the *current* (old) array length, use "-" to
+      // append; otherwise target the explicit index so the element lands
+      // before the existing suffix.
+      const targetIndex = Math.min(insertIndex, oldLen - suffixLen + (i - overlap));
+      pushAdd(joinPointer(path, targetIndex), newMiddle[i], ops);
+    }
+  } else if (oldMiddle.length > newMiddle.length) {
+    // Extra elements must be removed. Remove from the end of the middle
+    // region backwards so earlier indices remain valid as removals occur.
+    for (let i = oldMiddle.length - 1; i >= overlap; i--) {
+      const removeIndex = prefixLen + i;
+      pushRemove(joinPointer(path, removeIndex), oldMiddle[i], ops, emitTestOps);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Apply
+// ---------------------------------------------------------------------------
+
+/**
+ * Applies an RFC 6902 JSON-Patch document to `doc`, returning a new value.
+ * `doc` is deep-cloned before mutation; the input is never modified.
+ *
+ * Throws an `Error` if any operation references an invalid path, a missing
+ * "from"/"value" field, or fails a "test" assertion.
+ */
+export function applyJsonPatch(
+  doc: unknown,
+  patch: JsonPatchOperation[]
+): unknown {
+  let working = deepClone(doc);
+  for (const operation of patch) {
+    working = applyOperation(working, operation);
+  }
+  return working;
+}
+
+function applyOperation(doc: unknown, operation: JsonPatchOperation): unknown {
+  switch (operation.op) {
+    case "add":
+      return applyAdd(doc, operation.path, operation.value);
+    case "remove":
+      return applyRemove(doc, operation.path);
+    case "replace":
+      return applyReplace(doc, operation.path, operation.value);
+    case "move":
+      return applyMove(doc, operation);
+    case "copy":
+      return applyCopy(doc, operation);
+    case "test":
+      applyTest(doc, operation.path, operation.value);
+      return doc;
+    default: {
+      const exhaustiveCheck: never = operation.op;
+      throw new Error(`Unsupported JSON Patch operation: ${String(exhaustiveCheck)}`);
+    }
+  }
+}
+
+/** Navigates to the parent container of the pointer target, returning [parent, lastToken]. */
+function resolveParent(
+  root: unknown,
+  tokens: string[]
+): { parent: unknown; lastToken: string } {
+  if (tokens.length === 0) {
+    throw new Error("Cannot resolve parent of the root pointer");
+  }
+  let current = root;
   for (let i = 0; i < tokens.length - 1; i++) {
     const token = tokens[i];
-    if (Array.isArray(current)) {
-      const idx = arrayIndex(current, token, false);
-      current = current[idx];
-    } else if (isObject(current)) {
-      if (!Object.prototype.hasOwnProperty.call(current, token)) {
-        throw new Error(`JSON Patch: path segment '${token}' does not exist`);
-      }
-      current = current[token];
-    } else {
-      throw new Error(`JSON Patch: cannot descend into non-container at segment '${token}'`);
-    }
+    current = stepInto(current, token);
   }
-  const lastToken = tokens[tokens.length - 1];
+  return { parent: current, lastToken: tokens[tokens.length - 1] };
+}
+
+function stepInto(current: unknown, token: string): unknown {
   if (Array.isArray(current)) {
-    return { parent: current, key: lastToken === "-" ? "-" : arrayIndex(current, lastToken, true) };
-  }
-  if (isObject(current)) {
-    return { parent: current, key: lastToken };
-  }
-  throw new Error(`JSON Patch: cannot resolve pointer '${pointer}' against non-container value`);
-}
-
-function arrayIndex(arr: unknown[], token: string, allowLength: boolean): number {
-  if (token === "-") {
-    if (allowLength) return arr.length;
-    throw new Error("JSON Patch: '-' index not allowed in this position");
-  }
-  if (!/^(0|[1-9][0-9]*)$/.test(token)) {
-    throw new Error(`JSON Patch: invalid array index '${token}'`);
-  }
-  const idx = Number(token);
-  const maxIdx = allowLength ? arr.length : arr.length - 1;
-  if (idx > maxIdx || idx < 0) {
-    throw new Error(`JSON Patch: array index '${token}' out of bounds`);
-  }
-  return idx;
-}
-
-function getValueAt(root: unknown, pointer: string): unknown {
-  if (pointer === "") return root;
-  const tokens = parsePointer(pointer);
-  let current: unknown = root;
-  for (const token of tokens) {
-    if (Array.isArray(current)) {
-      const idx = arrayIndex(current, token, false);
-      current = current[idx];
-    } else if (isObject(current)) {
-      if (!Object.prototype.hasOwnProperty.call(current, token)) {
-        throw new Error(`JSON Patch: path segment '${token}' does not exist`);
-      }
-      current = current[token];
-    } else {
-      throw new Error(`JSON Patch: cannot descend into non-container at segment '${token}'`);
+    const index = parseArrayIndex(token, current.length, false);
+    if (index < 0 || index >= current.length) {
+      throw new Error(`JSON pointer array index out of bounds: "${token}"`);
     }
+    return current[index];
+  }
+  if (isPlainObject(current)) {
+    if (!Object.prototype.hasOwnProperty.call(current, token)) {
+      throw new Error(`JSON pointer references missing object key: "${token}"`);
+    }
+    return current[token];
+  }
+  throw new Error(
+    `Cannot traverse into non-container value at pointer segment "${token}"`
+  );
+}
+
+function parseArrayIndex(
+  token: string,
+  length: number,
+  allowAppend: boolean
+): number {
+  if (allowAppend && token === "-") {
+    return length;
+  }
+  if (!/^(0|[1-9]\d*)$/.test(token)) {
+    throw new Error(`Invalid array index in JSON pointer: "${token}"`);
+  }
+  return Number.parseInt(token, 10);
+}
+
+function getValueAtPointer(root: unknown, pointer: string): unknown {
+  const tokens = parsePointer(pointer);
+  if (tokens.length === 0) {
+    return root;
+  }
+  let current = root;
+  for (const token of tokens) {
+    current = stepInto(current, token);
   }
   return current;
 }
 
-function setValueAt(located: Located, root: unknown, value: unknown): unknown {
-  if (located.key === null) {
-    // Replace the whole document.
+function applyAdd(doc: unknown, path: string, value: unknown): unknown {
+  if (!Object.prototype.hasOwnProperty.call({ value: 1 }, "value")) {
+    // unreachable guard kept for symmetry; real check below.
+  }
+  if (value === undefined) {
+    throw new Error(`"add" operation at "${path}" is missing a "value" field`);
+  }
+  const tokens = parsePointer(path);
+  if (tokens.length === 0) {
     return deepClone(value);
   }
-  const { parent, key } = located;
+  const { parent, lastToken } = resolveParent(doc, tokens);
   if (Array.isArray(parent)) {
-    const idx = key === "-" ? parent.length : (key as number);
-    parent.splice(idx, 0, deepClone(value));
-  } else if (isObject(parent)) {
-    parent[key as string] = deepClone(value);
-  } else {
-    throw new Error("JSON Patch: cannot set value on non-container parent");
+    const index = parseArrayIndex(lastToken, parent.length, true);
+    if (index < 0 || index > parent.length) {
+      throw new Error(`"add" array index out of bounds at "${path}"`);
+    }
+    parent.splice(index, 0, deepClone(value));
+    return doc;
   }
-  return root;
+  if (isPlainObject(parent)) {
+    parent[lastToken] = deepClone(value);
+    return doc;
+  }
+  throw new Error(`"add" operation targets a non-container parent at "${path}"`);
 }
 
-function removeValueAt(located: Located, root: unknown): { root: unknown; removed: unknown } {
-  if (located.key === null) {
-    throw new Error("JSON Patch: cannot remove the root document");
+function applyRemove(doc: unknown, path: string): unknown {
+  const tokens = parsePointer(path);
+  if (tokens.length === 0) {
+    throw new Error('"remove" operation cannot target the document root');
   }
-  const { parent, key } = located;
+  const { parent, lastToken } = resolveParent(doc, tokens);
   if (Array.isArray(parent)) {
-    const idx = key === "-" ? parent.length - 1 : (key as number);
-    if (idx < 0 || idx >= parent.length) {
-      throw new Error(`JSON Patch: array index '${idx}' out of bounds for remove`);
+    const index = parseArrayIndex(lastToken, parent.length, false);
+    if (index < 0 || index >= parent.length) {
+      throw new Error(`"remove" array index out of bounds at "${path}"`);
     }
-    const [removed] = parent.splice(idx, 1);
-    return { root, removed };
+    parent.splice(index, 1);
+    return doc;
   }
-  if (isObject(parent)) {
-    if (!Object.prototype.hasOwnProperty.call(parent, key as string)) {
-      throw new Error(`JSON Patch: cannot remove non-existent key '${key}'`);
+  if (isPlainObject(parent)) {
+    if (!Object.prototype.hasOwnProperty.call(parent, lastToken)) {
+      throw new Error(`"remove" targets missing object key at "${path}"`);
     }
-    const removed = parent[key as string];
-    delete parent[key as string];
-    return { root, removed };
+    delete parent[lastToken];
+    return doc;
   }
-  throw new Error("JSON Patch: cannot remove from non-container parent");
+  throw new Error(`"remove" operation targets a non-container parent at "${path}"`);
 }
 
-// ---------------------------------------------------------------------------
-// applyJsonPatch
-// ---------------------------------------------------------------------------
-
-/**
- * Applies a sequence of RFC 6902 JSON Patch operations to `document`.
- * Operates on a deep clone; the input document is never mutated.
- * Supports add, remove, replace, move, copy, and test operations, with
- * standard '~0'/'~1' pointer unescaping and '-' array-append semantics.
- * Throws an Error describing the first failure (invalid pointer, out of
- * bounds index, or failed "test" assertion).
- */
-export function applyJsonPatch<T>(document: T, patches: JsonPatchOperation[]): T {
-  let root: unknown = deepClone(document);
-
-  for (let i = 0; i < patches.length; i++) {
-    const patch = patches[i];
-    validateOperation(patch, i);
-
-    switch (patch.op as JsonPatchOp) {
-      case "add": {
-        const located = locate(root, patch.path);
-        root = setValueAt(located, root, patch.value);
-        break;
-      }
-      case "remove": {
-        const located = locate(root, patch.path);
-        const result = removeValueAt(located, root);
-        root = result.root;
-        break;
-      }
-      case "replace": {
-        if (patch.path === "") {
-          root = deepClone(patch.value);
-          break;
-        }
-        const located = locate(root, patch.path);
-        removeValueAt(located, root);
-        root = setValueAt(located, root, patch.value);
-        break;
-      }
-      case "move": {
-        if (patch.from === undefined) {
-          throw new Error(`JSON Patch op[${i}] 'move' requires a 'from' pointer`);
-        }
-        if (patch.path.startsWith(patch.from) && patch.path !== patch.from) {
-          const rest = patch.path.slice(patch.from.length);
-          if (rest.startsWith("/")) {
-            throw new Error(`JSON Patch op[${i}] 'move' cannot move into its own child`);
-          }
-        }
-        const fromLocated = locate(root, patch.from);
-        const { removed } = removeValueAt(fromLocated, root);
-        const toLocated = locate(root, patch.path);
-        root = setValueAt(toLocated, root, removed);
-        break;
-      }
-      case "copy": {
-        if (patch.from === undefined) {
-          throw new Error(`JSON Patch op[${i}] 'copy' requires a 'from' pointer`);
-        }
-        const value = getValueAt(root, patch.from);
-        const toLocated = locate(root, patch.path);
-        root = setValueAt(toLocated, root, value);
-        break;
-      }
-      case "test": {
-        const value = getValueAt(root, patch.path);
-        if (!deepEqual(value, patch.value)) {
-          throw new Error(
-            `JSON Patch op[${i}] 'test' failed at path '${patch.path}': value mismatch`
-          );
-        }
-        break;
-      }
-      default:
-        throw new Error(`JSON Patch op[${i}] has unknown op '${(patch as { op: string }).op}'`);
-    }
+function applyReplace(doc: unknown, path: string, value: unknown): unknown {
+  if (value === undefined) {
+    throw new Error(`"replace" operation at "${path}" is missing a "value" field`);
   }
-
-  return root as T;
+  const tokens = parsePointer(path);
+  if (tokens.length === 0) {
+    return deepClone(value);
+  }
+  const { parent, lastToken } = resolveParent(doc, tokens);
+  if (Array.isArray(parent)) {
+    const index = parseArrayIndex(lastToken, parent.length, false);
+    if (index < 0 || index >= parent.length) {
+      throw new Error(`"replace" array index out of bounds at "${path}"`);
+    }
+    parent[index] = deepClone(value);
+    return doc;
+  }
+  if (isPlainObject(parent)) {
+    if (!Object.prototype.hasOwnProperty.call(parent, lastToken)) {
+      throw new Error(`"replace" targets missing object key at "${path}"`);
+    }
+    parent[lastToken] = deepClone(value);
+    return doc;
+  }
+  throw new Error(`"replace" operation targets a non-container parent at "${path}"`);
 }
 
-function validateOperation(patch: JsonPatchOperation, index: number): void {
-  if (typeof patch.path !== "string") {
-    throw new Error(`JSON Patch op[${index}] missing string 'path'`);
+function applyMove(doc: unknown, operation: JsonPatchOperation): unknown {
+  if (operation.from === undefined) {
+    throw new Error(`"move" operation at "${operation.path}" is missing a "from" field`);
   }
-  const validOps: JsonPatchOp[] = ["add", "remove", "replace", "move", "copy", "test"];
-  if (!validOps.includes(patch.op)) {
-    throw new Error(`JSON Patch op[${index}] has invalid op '${patch.op}'`);
+  if (operation.path.startsWith(`${operation.from}/`) || operation.path === operation.from) {
+    throw new Error(
+      `"move" operation "from" ("${operation.from}") cannot be a prefix of "path" ("${operation.path}")`
+    );
   }
-  if ((patch.op === "add" || patch.op === "replace" || patch.op === "test") && !("value" in patch)) {
-    throw new Error(`JSON Patch op[${index}] '${patch.op}' requires a 'value' field`);
+  const value = getValueAtPointer(doc, operation.from);
+  const afterRemove = applyRemove(doc, operation.from);
+  return applyAdd(afterRemove, operation.path, deepClone(value));
+}
+
+function applyCopy(doc: unknown, operation: JsonPatchOperation): unknown {
+  if (operation.from === undefined) {
+    throw new Error(`"copy" operation at "${operation.path}" is missing a "from" field`);
   }
-  if ((patch.op === "move" || patch.op === "copy") && typeof patch.from !== "string") {
-    throw new Error(`JSON Patch op[${index}] '${patch.op}' requires a 'from' field`);
+  const value = getValueAtPointer(doc, operation.from);
+  return applyAdd(doc, operation.path, deepClone(value));
+}
+
+function applyTest(doc: unknown, path: string, expected: unknown): void {
+  const actual = getValueAtPointer(doc, path);
+  if (!deepEqual(actual, expected)) {
+    throw new Error(
+      `"test" operation failed at "${path}": value does not match expected value`
+    );
   }
 }
 
-// ---------------------------------------------------------------------------
-// diffJson
-// ---------------------------------------------------------------------------
-
-/**
- * Computes a minimal RFC 6902 patch set transforming `oldValue` into
- * `newValue`. Objects are diffed key-by-key (add/remove/replace); arrays
- * use a longest-common-subsequence based positional diff to minimize
- * churn on reordered/appended elements; primitives fall back to replace.
- */
-export function diffJson(oldValue: unknown, newValue: unknown): JsonPatchOperation[] {
-  const ops: JsonPatchOperation[] = [];
-  diffValues(oldValue, newValue, "", ops);
-  return ops;
-}
-
-function diffValues(oldValue: unknown, newValue: unknown, path: string, ops: JsonPatchOperation[]): void {
-  if (deepEqual(oldValue, newValue)) {
-    return;
-  }
-
-  const oldIsArray = Array.isArray(oldValue);
-  const newIsArray = Array.isArray(newValue);
-  const oldIsObj = isObject(oldValue);
-  const newIsObj = isObject(newValue);
-
-  if (oldIsArray && newIsArray) {
-    diffArrays(oldValue, newValue, path, ops);
-    return;
-  }
-
-  if (oldIsObj && newIsObj) {
-    diffObjects(oldValue, newValue, path, ops);
-    return;
-  }
-
-  // Type mismatch or primitive change: replace wholesale.
-  ops.push(makeReplaceOrAdd(oldValue, newValue, path));
-}
-
-function makeReplaceOrAdd(oldValue: unknown, newValue: unknown, path: string): JsonPatchOperation {
-  if (path === "") {
-    return { op: "replace", path: "", value: deepClone(newValue) };
-  }
-  return oldValue === undefined
-    ? { op: "add", path, value: deepClone(newValue) }
-    : { op: "replace", path, value: deepClone(newValue) };
-}
-
-function diffObjects(
-  oldObj: Record<string, unknown>,
-  newObj: Record<string, unknown>,
-  path: string,
-  ops: JsonPatchOperation[]
-): void {
-  const oldKeys = Object.keys(oldObj);
-  const newKeys = Object.keys(newObj);
-
-  // Removed keys.
-  for (const key of oldKeys) {
-    if (!Object.prototype.hasOwnProperty.call(newObj, key)) {
-      ops.push({ op: "remove", path: joinPointer(path, key) });
-    }
-  }
-
-  // Added or changed keys, in the new object's key order for stable output.
-  for (const key of newKeys) {
-    const childPath = joinPointer(path, key);
-    if (!Object.prototype.hasOwnProperty.call(oldObj, key)) {
-      ops.push({ op: "add", path: childPath, value: deepClone(newObj[key]) });
-    } else {
-      diffValues(oldObj[key], newObj[key], childPath, ops);
-    }
-  }
-}
-
-/**
- * Positional array diff using an LCS over deep-equality to find a common
- * subsequence of unchanged elements, then emits remove ops (back-to-front
- * biased by original suffix indices) and add ops for the remaining
- * elements. This keeps patches small for common append/remove/reorder
- * edits instead of always replacing the whole array.
- */
-function diffArrays(oldArr: unknown[], newArr: unknown[], path: string, ops: JsonPatchOperation[]): void {
-  const n = oldArr.length;
-  const m = newArr.length;
-
-  // DP table for LCS length using deep equality.
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = deepEqual(oldArr[i], newArr[j])
-        ? dp[i + 1][j + 1] + 1
-        : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-
-  // Walk the DP table to build an edit script of keep/remove/insert.
-  type Edit = { kind: "keep" | "remove" | "insert"; oldIndex?: number; newIndex?: number };
-  const edits: Edit[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (deepEqual(oldArr[i], newArr[j])) {
-      edits.push({ kind: "keep", oldIndex: i, newIndex: j });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      edits.push({ kind: "remove", oldIndex: i });
-      i++;
-    } else {
-      edits.push({ kind: "insert", newIndex: j });
-      j++;
-    }
-  }
-  while (i < n) {
-    edits.push({ kind: "remove", oldIndex: i });
-    i++;
-  }
-  while (j < m) {
-    edits.push({ kind: "insert", newIndex: j });
-    j++;
-  }
-
-  // Emit removals first, from highest original index to lowest, so that
-  // earlier removals do not shift the indices of later ones.
-  const removeIndices = edits
-    .filter((e) => e.kind === "remove")
-    .map((e) => e.oldIndex as number)
-    .sort((a, b) => b - a);
-  for (const idx of removeIndices) {
-    ops.push({ op: "remove", path: joinPointer(path, idx) });
-  }
-
-  // Recompute the array length after removals to correctly append/insert.
-  // Since JSON Patch operations are applied strictly in order, and this
-  // diff is later applied wholesale, track the "virtual" length.
-  let virtualLength = n - removeIndices.length;
-
-  for (const edit of edits) {
-    if (edit.kind !== "insert") continue;
-    const value = newArr[edit.newIndex as number];
-    const insertPos = edit.newIndex as number;
-    if (insertPos >= virtualLength) {
-      ops.push({ op: "add", path: joinPointer(path, "-"), value: deepClone(value) });
-    } else {
-      ops.push({ op: "add", path: joinPointer(path, insertPos), value: deepClone(value) });
-    }
-    virtualLength++;
-  }
-
-  // For kept elements whose nested content differs only in sub-structure,
-  // deepEqual already guarantees exact equality above, so no further
-  // recursive diffing is required for "keep" edits.
-}
+// Re-exported for callers that need direct access to the RFC 6901 pointer
+// parsing behavior (e.g. for building custom tooling around patches).
+export const jsonPointer = {
+  parse: parsePointer,
+  escapeToken,
+  unescapeToken,
+};

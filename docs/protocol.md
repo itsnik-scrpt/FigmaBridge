@@ -31,8 +31,10 @@ Default endpoint: **`ws://127.0.0.1:4300`** (`DEFAULT_PORT = 4300`).
 
 - Transport is a plain WebSocket (`ws://`, not `wss://`) served by a Node.js
   `http.Server` + `ws.WebSocketServer` (`BridgeDaemonServer.start()` in
-  `server.ts`). The HTTP server responds `200 text/plain "figmabridge-daemon\n"`
-  to any plain HTTP GET, purely as a liveness/sanity check endpoint — all real
+  `server.ts`). The same port answers a few read-only HTTP requests:
+  `GET /` serves the browser preview receiver, `GET /assets/<sha256>` serves a
+  cached asset's bytes, and `GET /health` responds
+  `200 text/plain "figmabridge-daemon\n"` as a liveness check. All design
   traffic is over the upgraded WebSocket connection.
 - Every message is a single JSON-encoded text frame. There is no binary
   framing; binary asset bytes are always base64-encoded inside a JSON `ASSET`
@@ -104,9 +106,11 @@ Once a valid `HELLO` arrives, the daemon:
 - Classifies the client as `PLUGIN` or `ENGINE` based on `HelloMessage.clientType`
   (`MessageRouter.handleHello()`).
 - Replies with `ACK { messageId: <hello.id>, ok: true }`.
-- **If the newly-identified client is an `ENGINE`** and the daemon already
-  holds a `FULL_SYNC` from any plugin (`MessageRouter.latestFullSync`), it
-  immediately pushes that `FULL_SYNC` to the new engine client — so a
+- **If the newly-identified client is an `ENGINE`** and the daemon holds a
+  baseline for the current document, it immediately sends that document as a
+  `FULL_SYNC` (`MessageRouter.getLatestFullSync()`: the last plugin
+  `FULL_SYNC` with every later `PATCH` applied), followed by one `ASSET`
+  message for each of the document's assets already in the cache — so a
   reconnecting or newly-joining engine is brought current without waiting for
   the next Figma edit.
 
@@ -209,14 +213,18 @@ interface FullSyncMessage extends IRBridgeMessageBase {
 Only accepted from `PLUGIN` clients (`MessageRouter.handleFullSync()` logs and
 ignores a `FULL_SYNC` from a non-plugin client). On receipt, the daemon:
 
-1. Stores it as `latestFullSync` (the router-level "last known state").
+1. Diffs it against the stored baseline for its `documentId` and makes it the
+   new baseline (`PatchEngine.computeDelta()`).
 2. Emits an internal `fullSyncReceived` event (used for observability/tooling).
-3. Broadcasts it verbatim to every currently-connected `ENGINE` client.
+3. Updates each connected `ENGINE` client according to what that engine
+   already holds:
+   - an engine that holds the previous baseline receives a `PATCH` with just
+     the difference, or **nothing** if the document did not change;
+   - an engine that does not (it has not been sent this document yet)
+     receives the `FULL_SYNC` itself.
 
-The daemon's `PatchEngine` also uses each incoming `FULL_SYNC`'s `document` to
-seed or replace its own per-`documentId` baseline (`computeDelta()`/`setState()`
-in `patch-engine.ts`) — see §5 for exactly how this baseline is used to compute
-subsequent `PATCH` messages.
+So a plugin can simply send a full snapshot after every edit, as the Figma
+plugin does, and engines still only receive deltas — see §5.
 
 Example (truncated `document`):
 
@@ -263,8 +271,11 @@ interface JsonPatchOperation {
 | `baseVersion` | `number` | yes | The version number these patches are computed **against** — see §5 for the exact semantics. |
 | `patches` | `JsonPatchOperation[]` | yes | Standard RFC 6902 operations. `path` values are JSON Pointers (e.g. `/root/children/1/style/opacity`) into the `IRDocument` structure. |
 
-Only accepted from `PLUGIN` clients (same rule as `FULL_SYNC`); broadcast
-verbatim to all `ENGINE` clients.
+Only accepted from `PLUGIN` clients (same rule as `FULL_SYNC`). The daemon
+applies it to its baseline and relays it to the `ENGINE` clients that hold
+that baseline. A `PATCH` that does not apply (no baseline, or a pointer that
+does not resolve) is **not** relayed: the daemon drops its baseline for that
+document and replies `ACK {ok:false}` so the plugin can send a `FULL_SYNC`.
 
 Example — a single property change (button opacity dimmed):
 
@@ -341,11 +352,11 @@ Implemented in `MessageRouter.handleMessage()`:
 
 | Inbound type | From | Action |
 |---|---|---|
-| `HELLO` | any | Classify sender, reply `ACK`, and if sender is `ENGINE`, push `latestFullSync` if one exists. |
+| `HELLO` | any | Classify sender, reply `ACK`, and if sender is `ENGINE`, send the current document as a `FULL_SYNC` plus an `ASSET` per cached asset, if one exists. |
 | `PING` | any | Reply `PONG` to sender only. |
-| `FULL_SYNC` | `PLUGIN` | Store as `latestFullSync`, broadcast to all `ENGINE` clients. From `ENGINE`: ignored (logged warning). |
-| `PATCH` | `PLUGIN` | Broadcast to all `ENGINE` clients. From `ENGINE`: ignored (logged warning). |
-| `ASSET` | `PLUGIN` | Process via `AssetCache` (store/convert), then broadcast the resulting message to all `ENGINE` clients. From `ENGINE`: ignored (logged warning). |
+| `FULL_SYNC` | `PLUGIN` | Becomes the baseline. Engines holding the previous baseline get a derived `PATCH` (nothing if unchanged); other engines get the `FULL_SYNC`. From `ENGINE`: ignored (logged warning). |
+| `PATCH` | `PLUGIN` | Applied to the baseline, then relayed to engines holding it; rejected with `ACK {ok:false}` if it does not apply. From `ENGINE`: ignored (logged warning). |
+| `ASSET` | `PLUGIN` | Verify the SHA-256, store via `AssetCache` (optionally re-encoded as WebP), then broadcast the resulting message to all `ENGINE` clients. From `ENGINE`: ignored (logged warning). |
 | `ACK` | any | Informational only; no action. |
 | `PONG` | any | Informational only; no action (also clears the WS-level liveness flag — see §8). |
 
@@ -410,19 +421,20 @@ pattern is the recommended reconnection/resync strategy for any new receiver
 implementation — the protocol does not include a dedicated
 "resync-me-please" message type; re-sending `HELLO` is the documented
 mechanism, since a `HELLO` from an already-registered `ENGINE` client causes
-the daemon to immediately resend `latestFullSync` (§2.1).
+the daemon to immediately resend the current document (§2.1).
 
-### 5.2 What the daemon does *not* do
+### 5.2 Who computes patches
 
-The daemon's `PatchEngine.apply()` method (which *applies* patches to update
-the daemon's own stored baseline) is provided for daemon-side bookkeeping and
-testing, but the router's actual `handlePatch()` does not call it on the
-broadcast path — the daemon **broadcasts the plugin's produced `PATCH`
-message as-is** rather than re-deriving and re-broadcasting a daemon-side
-patch. The `PatchEngine.computeDelta()` path (diffing two full snapshots) is
-the one actually used to decide whether a `FULL_SYNC` or a `PATCH` should be
-emitted at the point where the plugin's `IRDocument` is turned into an
-outbound wire message.
+The daemon does. Each plugin `FULL_SYNC` is diffed against the stored baseline
+(`PatchEngine.computeDelta()`), and the resulting ops are what engines holding
+that baseline receive. The Figma plugin never sends `PATCH` itself; a plugin
+that does (the message type is supported) has its patches applied to the
+daemon's baseline with `PatchEngine.apply()` and relayed unchanged.
+
+The diff (`diffJson`, generated into the daemon from `figmabridge-core`)
+recurses into changed objects and index-aligned array elements, so editing one
+property deep in the tree yields one small op rather than a re-send of an
+ancestor.
 
 ---
 
@@ -455,21 +467,11 @@ Inline base64 payloads count against the 32MB max frame size (§9); very large
 assets should be referenced by URL instead to avoid hitting that cap or the
 8MB per-client backpressure threshold on the *outbound* broadcast leg (§9).
 
-### 6.2 PNG → WebP conversion
+### 6.2 Hash verification
 
-If the incoming asset's declared `type` is `"PNG"`, the daemon attempts
-best-effort conversion to WebP via the optional `sharp` native module
-(`AssetCache.convertToWebP()`, default quality 85, configurable via
-`--webp-quality` / `enableWebpConversion` in `config.ts`). If `sharp` cannot be
-loaded or throws, the daemon logs a warning and **falls back to the original
-PNG bytes** rather than failing the transfer — WebP conversion is an
-optimization, never a hard requirement.
-
-### 6.3 Hash verification
-
-Before writing anything to disk, `AssetCache.store(hash, data, type)`
-recomputes the SHA-256 digest of the (possibly WebP-converted) bytes and
-compares it to the asset's declared `hash`:
+The asset's declared `hash` is the SHA-256 of the bytes the plugin sent (or
+that the daemon downloaded). `AssetCache.verify(hash, data)` checks it before
+anything else happens:
 
 ```ts
 const actualHash = sha256Hex(data);
@@ -478,17 +480,26 @@ if (actualHash !== hash) {
 }
 ```
 
-**Important operational note:** because hashing happens *after* optional WebP
-conversion, the `hash` an `ASSET` message declares must correspond to the
-*converted* bytes' digest whenever conversion applies, or storage will fail
-with a mismatch error. In practice this means the daemon — not the plugin —
-is the authority on the final on-disk asset's hash identity once conversion is
-involved; the plugin-declared `hash` primarily serves as the content-address
-key/integrity check for the pre-conversion source bytes path (SVG, or PNG when
-`sharp` is unavailable and no conversion occurs). A mismatch does not crash the
-daemon: `handleAsset()` catches the thrown error, logs it, emits a router
-`"error"` event, and replies `ACK {ok:false, error: <message>}` to the sending
-plugin client.
+A mismatch does not crash the daemon: `handleAsset()` catches the error, logs
+it, emits a router `"error"` event, and replies
+`ACK {ok:false, error: <message>}` to the sending plugin client. Nothing is
+written to disk or forwarded.
+
+The hash stays the asset's identity from then on: it is what `imageHash`
+fields in the document refer to, the cache key, and the `/assets/<hash>` URL.
+
+### 6.3 Optional WebP re-encoding
+
+When the daemon is started with `--webp` (`enableWebpConversion`, off by
+default), verified `PNG` and `JPEG` assets are re-encoded as WebP via the
+optional `sharp` module (`AssetCache.convertToWebP()`, quality 85) before
+being cached. The cached file and the forwarded message then carry
+`type: "WEBP"` / `mimeType: "image/webp"`, still under the original hash. If
+`sharp` cannot be loaded or throws, the original bytes are kept — conversion
+is an optimization, never a requirement.
+
+It is off by default because not every receiver can decode WebP (Unity's
+`Texture2D.LoadImage` cannot).
 
 ### 6.4 Daemon → engines: post-processed forward
 
@@ -502,6 +513,7 @@ const outgoing: AssetMessage = {
   type: "ASSET",
   asset: {
     ...message.asset,
+    type: storedType,            // "WEBP" if it was re-encoded
     localPath: path.resolve(record.filePath),
     mimeType: record.mimeType,
   },

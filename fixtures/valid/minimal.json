@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0.0",
+  "documentId": "doc-minimal",
+  "name": "Minimal",
+  "lastModified": 1700000000000,
+  "root": {
+    "id": "0:1",
+    "name": "Root",
+    "type": "FRAME",
+    "visible": true,
+    "locked": false,
+    "opacity": 1,
+    "children": [],
+    "layout": {
+      "mode": "NONE",
+      "primaryAxisAlign": "START",
+      "counterAxisAlign": "START",
+      "primaryAxisSizing": "FIXED",
+      "counterAxisSizing": "FIXED",
+      "width": {
+        "mode": "FIXED",
+        "value": 100
+      },
+      "height": {
+        "mode": "FIXED",
+        "value": 100
+      },
+      "padding": {
+        "top": 0,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+      },
+      "itemSpacing": 0,
+      "layoutWrap": "NO_WRAP"
+    },
+    "style": {
+      "fills": [
+        {
+          "type": "SOLID",
+          "color": {
+            "r": 1,
+            "g": 1,
+            "b": 1,
+            "a": 1
+          }
+        }
+      ],
+      "strokes": [],
+      "strokeWeight": 0,
+      "strokeAlign": "INSIDE",
+      "cornerRadius": 0,
+      "effects": [],
+      "blendMode": "NORMAL",
+      "opacity": 1
+    },
+    "constraints": {
+      "horizontal": "MIN",
+      "vertical": "MIN"
+    }
+  },
+  "tokens": {
+    "colors": {},
+    "typography": {},
+    "spacing": {},
+    "radii": {}
+  },
+  "assets": []
+}

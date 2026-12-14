@@ -8,6 +8,41 @@ state-preserving hot reload while you keep editing in Figma.
 
 Requires **Unity 2022.3+** with UI Toolkit / UIElements.
 
+> **Status.** This package is checked in CI without Unity: its runtime
+> sources are compiled against Unity's reference assemblies
+> (`Tests~/CompileCheck`), and its IR parser and JSON Patch code are run
+> against the shared conformance fixtures (`Tests~/Conformance`). It has
+> **not yet been run inside the Unity editor** against the current daemon,
+> so rendering (layout, text, images, vectors) is unverified. The
+> [browser preview](../README.md#try-it-in-a-minute) is the verified receiver.
+
+## Try it
+
+1. Start the daemon and get a design flowing, either with `npm run demo`
+   (a simulated plugin, no Figma needed) or with the real plugin as described
+   in [Testing with a real Figma file](../docs/testing-in-figma.md). Confirm
+   it shows in the browser preview at <http://127.0.0.1:4300/> first.
+2. In Unity 2022.3 or newer, open **Window > Package Manager**, click **+**,
+   choose **Add package from disk…** and select
+   `figmabridge-engine-unity/FigmaBridge/package.json`.
+3. Check the Console for compile errors before going further.
+4. Open **Window > FigmaBridge > Receiver**, click **Create Receiver**, then
+   **Connect**.
+5. The current design should appear as a UI Toolkit tree, and update as the
+   design changes.
+
+A frame with **Clip content** hides its overflow (`overflow: hidden`). The
+`role` a node carries (`BUTTON`) is read into `IRNode.role` but not acted on
+yet: buttons are drawn like any other frame. Click actions, logic graphs and
+hover/pressed states (`interactions`, `logic`, `stateStyles`) are kept on the
+node as read, but Unity does nothing with them yet; the Unreal receiver does.
+
+Run the daemon **without** `--webp`: Unity cannot decode WebP, and SVG image
+assets are not supported either (use PNG or JPEG image fills).
+
+If something fails, the most useful things to report are the Unity Console
+output and whether the same design looks right in the browser preview.
+
 ## Install
 
 ### Option A — Package Manager (git URL)
@@ -18,7 +53,7 @@ Requires **Unity 2022.3+** with UI Toolkit / UIElements.
    contains `package.json`), e.g.:
 
    ```
-   https://github.com/your-org/figmabridge.git?path=/figmabridge-engine-unity/FigmaBridge
+   https://github.com/itsnik-scrpt/FigmaBridge.git?path=/figmabridge-engine-unity/FigmaBridge
    ```
 
 ### Option B — Copy folder

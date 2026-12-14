@@ -31,22 +31,26 @@
   }
 
   header {
-    padding: 12px 14px 10px 14px;
+    padding: 10px 14px;
     border-bottom: 1px solid #e6e6e6;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .title-row {
-    display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 10px;
   }
 
-  .title {
-    font-weight: 600;
-    font-size: 13px;
+  .logo {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  .log-count {
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: #ececec;
+    color: #666;
+    font-size: 9px;
   }
 
   .status-row {
@@ -132,6 +136,481 @@
     cursor: pointer;
   }
 
+  .anchor-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid #e6e6e6;
+  }
+
+  .anchor-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: #555;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .anchor-text.anchored {
+    color: #1a1a1a;
+    font-weight: 600;
+  }
+
+  .actions {
+    padding: 8px 14px 10px;
+    border-bottom: 1px solid #e6e6e6;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .actions-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .actions-target {
+    flex: 1;
+    min-width: 0;
+    font-weight: 400;
+    color: #555;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .action-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+
+  .action-list li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 4px 4px 8px;
+    border-radius: 6px;
+    background: #f2f0ff;
+    font-size: 11px;
+  }
+
+  .action-list li span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .action-list li button {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
+  .action-list:empty::after {
+    content: "Nothing happens on click yet.";
+    font-size: 11px;
+    color: #999;
+  }
+
+  .actions-title button {
+    padding: 4px 8px;
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* ---- Logic editor (Blueprint style) ---------------------------------- */
+
+  .logic-view {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: #121214;
+    color: #e8e8e8;
+  }
+
+  .logic-view[hidden] {
+    display: none;
+  }
+
+  .logic-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: #1c1c20;
+    border-bottom: 1px solid #000;
+  }
+
+  .logic-title {
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  .logic-target {
+    color: #9fd0ff;
+    font-weight: 600;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .logic-hint {
+    flex: 1;
+    color: #7c7c86;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .logic-bar button {
+    background: #2b2b31;
+    border-color: #3a3a42;
+    color: #e8e8e8;
+  }
+
+  .logic-bar button:hover {
+    background: #34343b;
+  }
+
+  .logic-bar button.primary {
+    background: #18a0fb;
+    border-color: #18a0fb;
+    color: #fff;
+  }
+
+  .logic-host {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+
+  .bp-viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    outline: none;
+    cursor: default;
+    background-color: #1a1a1c;
+    background-image:
+      linear-gradient(#0d0d0e 1.5px, transparent 1.5px),
+      linear-gradient(90deg, #0d0d0e 1.5px, transparent 1.5px),
+      linear-gradient(#232326 1px, transparent 1px),
+      linear-gradient(90deg, #232326 1px, transparent 1px);
+  }
+
+  .bp-viewport.panning {
+    cursor: grabbing;
+  }
+
+  .bp-world {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+  }
+
+  .bp-wires {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .bp-wire {
+    fill: none;
+    stroke: #f2f2f2;
+    stroke-width: 2.6;
+    filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.35));
+  }
+
+  .bp-wire-live {
+    stroke-dasharray: 8 6;
+    animation: bp-flow 0.5s linear infinite;
+  }
+
+  @keyframes bp-flow {
+    to { stroke-dashoffset: -14; }
+  }
+
+  .bp-node {
+    position: absolute;
+    min-width: 200px;
+    border-radius: 9px;
+    background: rgba(18, 18, 20, 0.94);
+    border: 1px solid #050505;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    user-select: none;
+  }
+
+  .bp-node.selected {
+    outline: 2px solid #f0a23b;
+    outline-offset: 1px;
+  }
+
+  .bp-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 8px 8px 0 0;
+    font-weight: 700;
+    font-size: 12px;
+    color: #fff;
+    cursor: grab;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  }
+
+  .bp-event .bp-head { background: linear-gradient(90deg, #a5191c 0%, #5a0d0f 60%, rgba(40, 8, 9, 0.85) 100%); }
+  .bp-action .bp-head { background: linear-gradient(90deg, #2161a8 0%, #123a66 60%, rgba(10, 30, 52, 0.85) 100%); }
+  .bp-flow .bp-head { background: linear-gradient(90deg, #6b6b73 0%, #3d3d44 60%, rgba(32, 32, 36, 0.85) 100%); }
+  .bp-debug .bp-head { background: linear-gradient(90deg, #6b3fb0 0%, #3d2468 60%, rgba(30, 18, 52, 0.85) 100%); }
+
+  .bp-icon {
+    font-size: 12px;
+    opacity: 0.9;
+  }
+
+  .bp-body {
+    padding: 6px 0 8px;
+  }
+
+  .bp-pins {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .bp-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .bp-right {
+    align-items: flex-end;
+  }
+
+  .bp-pin {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 8px;
+    cursor: crosshair;
+    font-size: 11px;
+    color: #cfcfd6;
+  }
+
+  .bp-exec {
+    width: 15px;
+    height: 15px;
+  }
+
+  .bp-exec path {
+    fill: transparent;
+    stroke: #f2f2f2;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+  }
+
+  .bp-exec.connected path,
+  .bp-pin:hover .bp-exec path {
+    fill: #f2f2f2;
+  }
+
+  .bp-params {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 10px 0;
+  }
+
+  .bp-param {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: #a9a9b3;
+  }
+
+  .bp-param span {
+    min-width: 50px;
+  }
+
+  .bp-param select,
+  .bp-param input {
+    flex: 1;
+    min-width: 0;
+    font-family: inherit;
+    font-size: 11px;
+    padding: 4px 6px;
+    color: #f2f2f2;
+    background: #0b0b0c;
+    border: 1px solid #3a3a42;
+    border-radius: 5px;
+  }
+
+  .bp-param input.bp-invalid {
+    border-color: #e5484d;
+  }
+
+  .bp-stepper {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .bp-stepper button,
+  .bp-menu-item {
+    background: #2b2b31;
+    border: 1px solid #3a3a42;
+    color: #e8e8e8;
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  .bp-menu {
+    position: absolute;
+    width: 230px;
+    max-height: 320px;
+    display: flex;
+    flex-direction: column;
+    background: #202024;
+    border: 1px solid #000;
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+    z-index: 5;
+  }
+
+  .bp-menu[hidden] {
+    display: none;
+  }
+
+  .bp-search {
+    margin: 8px;
+    padding: 6px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    color: #f2f2f2;
+    background: #0b0b0c;
+    border: 1px solid #3a3a42;
+    border-radius: 6px;
+    outline: none;
+  }
+
+  .bp-menu-list {
+    overflow-y: auto;
+    padding: 0 6px 8px;
+  }
+
+  /* Slim scrollbars: dark inside the logic editor, light in the panel. */
+  .bp-menu-list,
+  .bp-viewport select {
+    scrollbar-width: thin;
+    scrollbar-color: #4a4a54 transparent;
+  }
+
+  .bp-menu-list::-webkit-scrollbar,
+  .log-panel::-webkit-scrollbar,
+  .action-list::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .bp-menu-list::-webkit-scrollbar-button,
+  .log-panel::-webkit-scrollbar-button,
+  .action-list::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  .bp-menu-list::-webkit-scrollbar-track,
+  .log-panel::-webkit-scrollbar-track,
+  .action-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .bp-menu-list::-webkit-scrollbar-thumb {
+    background: #3e3e46;
+    border: 2px solid #202024;
+    border-radius: 8px;
+  }
+
+  .bp-menu-list::-webkit-scrollbar-thumb:hover {
+    background: #5a5a66;
+  }
+
+  .log-panel,
+  .action-list {
+    scrollbar-width: thin;
+    scrollbar-color: #cfcfd6 transparent;
+  }
+
+  .log-panel::-webkit-scrollbar-thumb,
+  .action-list::-webkit-scrollbar-thumb {
+    background: #d4d4da;
+    border: 2px solid #fafafa;
+    border-radius: 8px;
+  }
+
+  .log-panel::-webkit-scrollbar-thumb:hover,
+  .action-list::-webkit-scrollbar-thumb:hover {
+    background: #b4b4bc;
+  }
+
+  .bp-menu-cat {
+    padding: 6px 4px 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #7c7c86;
+  }
+
+  .bp-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    padding: 5px 8px;
+    font-weight: 500;
+  }
+
+  .bp-menu-item:hover:not(:disabled),
+  .bp-menu-item.first:not(:disabled) {
+    background: #18a0fb;
+    color: #fff;
+  }
+
+  .bp-menu-empty {
+    padding: 8px;
+    color: #7c7c86;
+    font-size: 11px;
+  }
+
   .ack {
     font-size: 10px;
     color: #14ae5c;
@@ -186,10 +665,13 @@
 <body>
 <div class="app">
   <header>
-    <div class="title-row">
-      <div class="title">FigmaBridge</div>
-      <button id="closeBtn" title="Close plugin">Close</button>
-    </div>
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#16161F"/>
+      <path d="M15 6.5h-4a4 4 0 0 0 0 8h4z" fill="#FF6B57"/>
+      <path d="M15 17.5h-4a4 4 0 0 0 0 8h4z" fill="#8F6BFF"/>
+      <circle cx="21" cy="10.5" r="4" fill="#38B6FF"/>
+      <rect x="17" y="17.5" width="8" height="8" rx="1.5" fill="#2BD9A0"/>
+    </svg>
     <div class="status-row">
       <span id="statusDot" class="dot disconnected"></span>
       <span id="statusText" class="status-text">Disconnected</span>
@@ -204,6 +686,20 @@
     </label>
   </div>
 
+  <div class="anchor-row">
+    <span id="anchorText" class="anchor-text" title="What is being synced">Syncing: the selection, or the whole page</span>
+    <button id="anchorBtn" title="Keep syncing the selected frame, whatever is selected later">Anchor selection</button>
+  </div>
+
+  <section class="actions" aria-label="Logic">
+    <div class="actions-title">
+      <span>Logic</span>
+      <span id="actionsTarget" class="actions-target">Select one layer to give it logic</span>
+      <button id="editLogicBtn" class="primary" disabled title="Open the Blueprint-style logic editor for the selected layer">Edit logic</button>
+    </div>
+    <ul id="actionList" class="action-list"></ul>
+  </section>
+
   <div id="ackBanner" class="ack"></div>
 
   <div id="logPanel" class="log-panel"></div>
@@ -214,490 +710,24 @@
   </footer>
 </div>
 
-<script>
-(function () {
-  "use strict";
+<div id="logicView" class="logic-view" hidden>
+  <div class="logic-bar">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#16161F"/>
+      <path d="M15 6.5h-4a4 4 0 0 0 0 8h4z" fill="#FF6B57"/>
+      <path d="M15 17.5h-4a4 4 0 0 0 0 8h4z" fill="#8F6BFF"/>
+      <circle cx="21" cy="10.5" r="4" fill="#38B6FF"/>
+      <rect x="17" y="17.5" width="8" height="8" rx="1.5" fill="#2BD9A0"/>
+    </svg>
+    <span class="logic-title">Logic</span>
+    <span id="logicTarget" class="logic-target"></span>
+    <span class="logic-hint">Right-click to add · drag pins to wire · Alt-click a pin to break · Delete removes</span>
+    <button id="logicAddBtn">+ Add node</button>
+    <button id="logicDoneBtn" class="primary">Done</button>
+  </div>
+  <div id="logicHost" class="logic-host"></div>
+</div>
 
-  // -------------------------------------------------------------------
-  // Config
-  // -------------------------------------------------------------------
-
-  var WS_URL = "ws://localhost:4300";
-  var RECONNECT_DELAYS_MS = [500, 1000, 2000, 5000, 10000];
-  var HEARTBEAT_INTERVAL_MS = 10000;
-  var MAX_QUEUE_SIZE = 100;
-  var MAX_LOG_ENTRIES = 50;
-
-  // -------------------------------------------------------------------
-  // DOM refs
-  // -------------------------------------------------------------------
-
-  var statusDot = document.getElementById("statusDot");
-  var statusText = document.getElementById("statusText");
-  var syncBtn = document.getElementById("syncBtn");
-  var closeBtn = document.getElementById("closeBtn");
-  var autoReconnectToggle = document.getElementById("autoReconnectToggle");
-  var ackBanner = document.getElementById("ackBanner");
-  var logPanel = document.getElementById("logPanel");
-  var queueInfo = document.getElementById("queueInfo");
-  var nodeInfo = document.getElementById("nodeInfo");
-
-  // -------------------------------------------------------------------
-  // Logging
-  // -------------------------------------------------------------------
-
-  var logEntries = [];
-
-  function nowLabel() {
-    var d = new Date();
-    function pad(n) { return n < 10 ? "0" + n : String(n); }
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-  }
-
-  function log(message, level) {
-    var entry = { time: nowLabel(), message: message, level: level || "info" };
-    logEntries.push(entry);
-    if (logEntries.length > MAX_LOG_ENTRIES) {
-      logEntries.splice(0, logEntries.length - MAX_LOG_ENTRIES);
-    }
-    renderLog();
-  }
-
-  function renderLog() {
-    var html = "";
-    for (var i = 0; i < logEntries.length; i++) {
-      var e = logEntries[i];
-      html +=
-        '<div class="log-entry ' +
-        escapeHtml(e.level) +
-        '"><span class="log-time">' +
-        escapeHtml(e.time) +
-        "</span>" +
-        escapeHtml(e.message) +
-        "</div>";
-    }
-    logPanel.innerHTML = html;
-    logPanel.scrollTop = logPanel.scrollHeight;
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  // -------------------------------------------------------------------
-  // Connection state / UI rendering
-  // -------------------------------------------------------------------
-
-  var STATE_LABELS = {
-    DISCONNECTED: "Disconnected",
-    CONNECTING: "Connecting\u2026",
-    CONNECTED: "Connected",
-    RECONNECTING: "Reconnecting\u2026"
-  };
-
-  var STATE_CLASSES = {
-    DISCONNECTED: "disconnected",
-    CONNECTING: "connecting",
-    CONNECTED: "connected",
-    RECONNECTING: "reconnecting"
-  };
-
-  function setStateUi(state) {
-    statusText.textContent = STATE_LABELS[state] || state;
-    statusDot.className = "dot " + (STATE_CLASSES[state] || "disconnected");
-  }
-
-  function setAck(text) {
-    ackBanner.textContent = text || "";
-    if (text) {
-      setTimeout(function () {
-        if (ackBanner.textContent === text) {
-          ackBanner.textContent = "";
-        }
-      }, 4000);
-    }
-  }
-
-  // -------------------------------------------------------------------
-  // Utility
-  // -------------------------------------------------------------------
-
-  function jitter(ms) {
-    var spread = ms * 0.2;
-    var offset = Math.random() * spread * 2 - spread;
-    return Math.max(0, Math.round(ms + offset));
-  }
-
-  function generateId() {
-    return "msg_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
-  }
-
-  function countNodes(node) {
-    if (!node) return 0;
-    var count = 1;
-    if (node.children && node.children.length) {
-      for (var i = 0; i < node.children.length; i++) {
-        count += countNodes(node.children[i]);
-      }
-    }
-    return count;
-  }
-
-  // -------------------------------------------------------------------
-  // BridgeSocketClient (plain-JS reimplementation of ws-client.ts for the
-  // sandboxed plugin iframe, which cannot load compiled/bundled modules).
-  // -------------------------------------------------------------------
-
-  function BridgeSocketClient() {
-    this.url = null;
-    this.socket = null;
-    this.state = "DISCONNECTED";
-    this.reconnectAttempt = 0;
-    this.reconnectTimer = null;
-    this.heartbeatTimer = null;
-    this.outboundQueue = [];
-    this.messageHandlers = [];
-    this.stateHandlers = [];
-    this.shouldReconnect = true;
-    this.manuallyClosed = false;
-  }
-
-  BridgeSocketClient.prototype.connect = function (url) {
-    this.url = url;
-    this.manuallyClosed = false;
-    this.shouldReconnect = true;
-    this.reconnectAttempt = 0;
-    this._open();
-  };
-
-  BridgeSocketClient.prototype._open = function () {
-    var self = this;
-    if (!this.url) return;
-
-    this._clearReconnectTimer();
-    this._setState(this.reconnectAttempt > 0 ? "RECONNECTING" : "CONNECTING");
-
-    var socket;
-    try {
-      socket = new WebSocket(this.url);
-    } catch (err) {
-      this._error("Failed to construct WebSocket: " + this._describeError(err));
-      this._scheduleReconnect();
-      return;
-    }
-
-    this.socket = socket;
-
-    socket.onopen = function () {
-      self.reconnectAttempt = 0;
-      self._setState("CONNECTED");
-      self._startHeartbeat();
-      self._flushQueue();
-    };
-
-    socket.onmessage = function (event) {
-      self._handleRawMessage(event.data);
-    };
-
-    socket.onerror = function () {
-      self._error("WebSocket error event received");
-    };
-
-    socket.onclose = function () {
-      self._stopHeartbeat();
-      self.socket = null;
-      self._setState("DISCONNECTED");
-      if (!self.manuallyClosed && self.shouldReconnect) {
-        self._scheduleReconnect();
-      }
-    };
-  };
-
-  BridgeSocketClient.prototype._handleRawMessage = function (data) {
-    try {
-      var text = typeof data === "string" ? data : String(data);
-      var parsed = JSON.parse(text);
-      if (parsed.type === "PING") {
-        this._sendRaw({ type: "PONG", id: generateId(), timestamp: new Date().toISOString() });
-        return;
-      }
-      for (var i = 0; i < this.messageHandlers.length; i++) {
-        try {
-          this.messageHandlers[i](parsed);
-        } catch (err) {
-          this._error("Message handler threw: " + this._describeError(err));
-        }
-      }
-    } catch (err) {
-      this._error("Failed to parse incoming message: " + this._describeError(err));
-    }
-  };
-
-  BridgeSocketClient.prototype._error = function (message) {
-    for (var i = 0; i < this.messageHandlers.length; i++) {
-      try {
-        this.messageHandlers[i]({
-          type: "ERROR",
-          id: generateId(),
-          timestamp: new Date().toISOString(),
-          message: message
-        });
-      } catch (e) {
-        // Swallow secondary handler errors.
-      }
-    }
-  };
-
-  BridgeSocketClient.prototype._describeError = function (err) {
-    if (err && err.message) return err.message;
-    try {
-      return JSON.stringify(err);
-    } catch (e) {
-      return String(err);
-    }
-  };
-
-  BridgeSocketClient.prototype._scheduleReconnect = function () {
-    var self = this;
-    if (!this.shouldReconnect || this.manuallyClosed) return;
-    this._clearReconnectTimer();
-    var idx = Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
-    var delay = jitter(RECONNECT_DELAYS_MS[idx]);
-    this.reconnectAttempt += 1;
-    this._setState("RECONNECTING");
-    this.reconnectTimer = setTimeout(function () {
-      self._open();
-    }, delay);
-  };
-
-  BridgeSocketClient.prototype._clearReconnectTimer = function () {
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-  };
-
-  BridgeSocketClient.prototype._startHeartbeat = function () {
-    var self = this;
-    this._stopHeartbeat();
-    this.heartbeatTimer = setInterval(function () {
-      self._sendRaw({ type: "PING", id: generateId(), timestamp: new Date().toISOString() });
-    }, HEARTBEAT_INTERVAL_MS);
-  };
-
-  BridgeSocketClient.prototype._stopHeartbeat = function () {
-    if (this.heartbeatTimer !== null) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-  };
-
-  BridgeSocketClient.prototype._flushQueue = function () {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-    var pending = this.outboundQueue.splice(0, this.outboundQueue.length);
-    for (var i = 0; i < pending.length; i++) {
-      this._sendRaw(pending[i]);
-    }
-  };
-
-  BridgeSocketClient.prototype._enqueue = function (message) {
-    this.outboundQueue.push(message);
-    while (this.outboundQueue.length > MAX_QUEUE_SIZE) {
-      this.outboundQueue.shift();
-    }
-  };
-
-  BridgeSocketClient.prototype._sendRaw = function (message) {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      this._enqueue(message);
-      return;
-    }
-    try {
-      this.socket.send(JSON.stringify(message));
-    } catch (err) {
-      this._error("Failed to send message: " + this._describeError(err));
-      this._enqueue(message);
-    }
-  };
-
-  BridgeSocketClient.prototype.send = function (type, payload) {
-    var id = generateId();
-    var message = Object.assign(
-      { type: type, id: id, timestamp: new Date().toISOString() },
-      payload || {}
-    );
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      this._enqueue(message);
-    } else {
-      this._sendRaw(message);
-    }
-    return id;
-  };
-
-  BridgeSocketClient.prototype.onMessage = function (handler) {
-    this.messageHandlers.push(handler);
-    var self = this;
-    return function () {
-      var idx = self.messageHandlers.indexOf(handler);
-      if (idx >= 0) self.messageHandlers.splice(idx, 1);
-    };
-  };
-
-  BridgeSocketClient.prototype.onStateChange = function (handler) {
-    this.stateHandlers.push(handler);
-    var self = this;
-    return function () {
-      var idx = self.stateHandlers.indexOf(handler);
-      if (idx >= 0) self.stateHandlers.splice(idx, 1);
-    };
-  };
-
-  BridgeSocketClient.prototype._setState = function (state) {
-    if (this.state === state) return;
-    this.state = state;
-    for (var i = 0; i < this.stateHandlers.length; i++) {
-      try {
-        this.stateHandlers[i](state);
-      } catch (e) {
-        // Ignore.
-      }
-    }
-  };
-
-  BridgeSocketClient.prototype.getState = function () {
-    return this.state;
-  };
-
-  BridgeSocketClient.prototype.getQueueLength = function () {
-    return this.outboundQueue.length;
-  };
-
-  BridgeSocketClient.prototype.close = function () {
-    this.shouldReconnect = false;
-    this.manuallyClosed = true;
-    this._clearReconnectTimer();
-    this._stopHeartbeat();
-    if (this.socket) {
-      try {
-        this.socket.close(1000, "client closing");
-      } catch (e) {
-        // Ignore.
-      }
-      this.socket = null;
-    }
-    this._setState("DISCONNECTED");
-  };
-
-  // -------------------------------------------------------------------
-  // Wiring
-  // -------------------------------------------------------------------
-
-  var client = new BridgeSocketClient();
-  var latestDocument = null;
-  var autoReconnectEnabled = true;
-
-  client.onStateChange(function (state) {
-    setStateUi(state);
-    updateQueueInfo();
-    log("Connection state: " + state, state === "CONNECTED" ? "success" : "info");
-  });
-
-  client.onMessage(function (message) {
-    if (!message || typeof message !== "object") return;
-    if (message.type === "ACK") {
-      setAck("ACK received for " + (message.ackId || message.id));
-      log("ACK received (ackId=" + message.ackId + ")", "success");
-    } else if (message.type === "ERROR") {
-      log("Bridge error: " + message.message, "error");
-    } else if (message.type === "PONG") {
-      // Heartbeat reply; no UI action needed beyond a quiet log entry.
-      log("Heartbeat pong received", "info");
-    } else {
-      log("Message received: " + message.type, "info");
-    }
-    updateQueueInfo();
-  });
-
-  function updateQueueInfo() {
-    queueInfo.textContent = "Queue: " + client.getQueueLength();
-  }
-
-  function sendFullSync(reason) {
-    if (!latestDocument) {
-      log("No document available yet; cannot sync (" + reason + ")", "error");
-      return;
-    }
-    var id = client.send("FULL_SYNC", { document: latestDocument });
-    log("Sent FULL_SYNC (" + reason + "), id=" + id, "info");
-    updateQueueInfo();
-  }
-
-  // Messages from the plugin main thread.
-  window.onmessage = function (event) {
-    try {
-      var pluginMessage = event.data && event.data.pluginMessage;
-      if (!pluginMessage) return;
-
-      if (pluginMessage.type === "extraction") {
-        latestDocument = pluginMessage.document;
-        var count = countNodes(latestDocument && latestDocument.root);
-        nodeInfo.textContent = count + " node" + (count === 1 ? "" : "s");
-        log("Extraction received (" + pluginMessage.reason + "), " + count + " nodes", "info");
-        sendFullSync(pluginMessage.reason);
-      } else if (pluginMessage.type === "error") {
-        log("Plugin error: " + pluginMessage.message, "error");
-      } else {
-        log("Unknown message from plugin: " + JSON.stringify(pluginMessage), "info");
-      }
-    } catch (err) {
-      log("Failed to handle message from plugin: " + (err && err.message ? err.message : String(err)), "error");
-    }
-  };
-
-  syncBtn.addEventListener("click", function () {
-    try {
-      parent.postMessage({ pluginMessage: { type: "request-full-sync" } }, "*");
-      log("Requested full sync from plugin", "info");
-    } catch (err) {
-      log("Failed to request sync: " + (err && err.message ? err.message : String(err)), "error");
-    }
-  });
-
-  closeBtn.addEventListener("click", function () {
-    try {
-      parent.postMessage({ pluginMessage: { type: "close" } }, "*");
-    } catch (err) {
-      log("Failed to send close message: " + (err && err.message ? err.message : String(err)), "error");
-    }
-  });
-
-  autoReconnectToggle.addEventListener("change", function () {
-    autoReconnectEnabled = !!autoReconnectToggle.checked;
-    if (autoReconnectEnabled) {
-      log("Auto-reconnect enabled", "info");
-      if (client.getState() === "DISCONNECTED") {
-        client.connect(WS_URL);
-      }
-    } else {
-      log("Auto-reconnect disabled; closing connection", "info");
-      client.close();
-    }
-  });
-
-  // Initial boot.
-  try {
-    setStateUi("DISCONNECTED");
-    log("FigmaBridge UI initialized", "info");
-    client.connect(WS_URL);
-  } catch (err) {
-    log("Failed to initialize connection: " + (err && err.message ? err.message : String(err)), "error");
-  }
-})();
-</script>
+<script>/*__FIGMABRIDGE_UI_SCRIPT__*/</script>
 </body>
 </html>

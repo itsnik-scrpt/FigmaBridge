@@ -406,7 +406,8 @@ namespace FigmaBridge.Net
                 { "timestamp", (double)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
                 { "type", BridgeMessageType.Hello },
                 { "clientType", "ENGINE" },
-                { "clientName", "Unity" }
+                { "clientName", "Unity" },
+                { "protocolVersion", "1.0.0" }
             };
             SendJson(envelope);
         }
@@ -429,7 +430,8 @@ namespace FigmaBridge.Net
                 { "id", Guid.NewGuid().ToString("N") },
                 { "timestamp", (double)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
                 { "type", BridgeMessageType.Ack },
-                { "ackId", messageId }
+                { "messageId", messageId },
+                { "ok", true }
             };
             SendJson(envelope);
         }
@@ -551,7 +553,7 @@ namespace FigmaBridge.Net
         {
             if (message.patches == null || message.patches.Count == 0)
             {
-                Debug.LogWarning("[FigmaBridge] PATCH message contained no operations");
+                // Nothing changed; nothing to apply.
                 return;
             }
 
@@ -594,27 +596,71 @@ namespace FigmaBridge.Net
             }
         }
 
+        /// <summary>
+        /// Handles an ASSET message. The daemon stores the bytes itself and
+        /// forwards only metadata, so the bytes are taken from, in order:
+        /// inline base64 (if a sender included it), the daemon's cache file
+        /// at asset.localPath (the daemon normally runs on this machine),
+        /// then the daemon's HTTP endpoint /assets/{hash}.
+        /// </summary>
         private void HandleAsset(BridgeMessage message)
         {
-            if (string.IsNullOrEmpty(message.assetHash) || string.IsNullOrEmpty(message.assetBase64))
+            IRAsset asset = message.asset;
+            if (asset == null || string.IsNullOrEmpty(asset.hash))
             {
-                Debug.LogWarning("[FigmaBridge] ASSET message missing hash or base64 payload");
+                Debug.LogWarning("[FigmaBridge] ASSET message missing its 'asset' metadata");
                 return;
             }
 
-            byte[] bytes;
-            try
+            byte[] bytes = null;
+
+            if (!string.IsNullOrEmpty(message.dataBase64))
             {
-                bytes = Convert.FromBase64String(message.assetBase64);
+                try
+                {
+                    bytes = Convert.FromBase64String(message.dataBase64);
+                }
+                catch (FormatException ex)
+                {
+                    Debug.LogError("[FigmaBridge] ASSET payload was not valid base64: " + ex.Message);
+                }
             }
-            catch (FormatException ex)
+
+            if (bytes == null && !string.IsNullOrEmpty(asset.localPath))
             {
-                Debug.LogError("[FigmaBridge] ASSET payload was not valid base64: " + ex.Message);
+                try
+                {
+                    if (File.Exists(asset.localPath))
+                    {
+                        bytes = File.ReadAllBytes(asset.localPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[FigmaBridge] Could not read asset from '" + asset.localPath + "': " + ex.Message);
+                }
+            }
+
+            if (bytes == null)
+            {
+                bytes = DownloadAsset(asset.hash);
+            }
+
+            if (bytes == null)
+            {
+                Debug.LogWarning("[FigmaBridge] No bytes available for asset '" + asset.hash + "'");
                 return;
             }
 
-            string extension = MimeTypeToExtension(message.assetMimeType);
-            string hash = message.assetHash;
+            if (asset.mimeType == "image/webp" || asset.mimeType == "image/svg+xml")
+            {
+                Debug.LogWarning("[FigmaBridge] Asset '" + asset.hash + "' is " + asset.mimeType +
+                                 ", which Texture2D.LoadImage cannot decode; run the daemon without --webp and use PNG/JPEG images");
+            }
+
+            string extension = MimeTypeToExtension(asset.mimeType);
+            string hash = asset.hash;
+            byte[] data = bytes;
 
             EnqueueMainThread(() =>
             {
@@ -627,15 +673,32 @@ namespace FigmaBridge.Net
                     }
 
                     string filePath = Path.Combine(dir, hash + extension);
-                    File.WriteAllBytes(filePath, bytes);
-
-                    AssetRegistry.Instance.NotifyAssetWritten(hash, filePath, bytes);
+                    File.WriteAllBytes(filePath, data);
+                    AssetRegistry.Instance.NotifyAssetWritten(hash, filePath, data);
                 }
                 catch (Exception ex)
                 {
                     Debug.LogError("[FigmaBridge] Failed to write asset '" + hash + "': " + ex.Message);
                 }
             });
+        }
+
+        /// <summary>Fetches an asset's bytes from the daemon's HTTP endpoint. Returns null on failure.</summary>
+        private byte[] DownloadAsset(string hash)
+        {
+            string url = "http://" + host + ":" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/assets/" + hash;
+            try
+            {
+                using (var client = new System.Net.WebClient())
+                {
+                    return client.DownloadData(url);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[FigmaBridge] Could not download asset from " + url + ": " + ex.Message);
+                return null;
+            }
         }
 
         private static string MimeTypeToExtension(string mime)

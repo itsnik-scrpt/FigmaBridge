@@ -144,6 +144,7 @@ interface IRLayout {
   itemSpacing: number;
   counterAxisSpacing?: number; // only relevant when layoutWrap === "WRAP"
   layoutWrap: IRLayoutWrap;
+  position?: { x: number; y: number }; // offset from the parent's top-left corner
 }
 ```
 
@@ -160,6 +161,7 @@ interface IRLayout {
 | `itemSpacing` | `number` | yes | `0` | Gap between children along the main axis (Figma's "Spacing between items"). Applied by `ApplyItemSpacing()` in `IRToUIElementsParser.cs` as margin between successive children. |
 | `counterAxisSpacing` | `number \| undefined` | optional | — | Gap between wrapped lines on the cross axis; **only meaningful when `layoutWrap === "WRAP"`**. |
 | `layoutWrap` | `IRLayoutWrap` | yes | `"NO_WRAP"` | `"WRAP"` allows children to flow onto multiple lines; maps to `flex-wrap: wrap`. |
+| `position` | `{ x, y } \| undefined` | optional | — | Offset of the node's top-left corner from its parent's, in pixels. Receivers use it to place the children of a parent whose `mode` is `"NONE"` (absolute positioning) and ignore it inside auto-layout parents. Omitted on the document root. |
 
 ### 3.1 HUG_CONTENT / FILL_CONTAINER semantics
 
@@ -543,7 +545,7 @@ this with the separate `ASSET` wire message.
 ## 8. IRAsset — hash-addressed asset registry
 
 ```ts
-type IRAssetType = "PNG" | "SVG" | "WEBP" | "KTX2" | "FONT";
+type IRAssetType = "PNG" | "JPEG" | "SVG" | "WEBP" | "KTX2" | "FONT";
 
 interface IRAsset {
   hash: string;       // lowercase hex SHA-256 of the binary content
@@ -559,17 +561,18 @@ interface IRAsset {
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `hash` | `string` | yes | **Content address.** Lowercase hex-encoded SHA-256 digest of the asset's exact binary bytes. The daemon's `AssetCache.store()` recomputes this digest on every write and throws on mismatch — this field is a data-integrity guarantee, not just an identifier. Because it's content-derived, byte-identical assets referenced by multiple nodes are automatically deduplicated. |
-| `type` | `IRAssetType` | yes | `PNG`, `SVG`, `WEBP`, `KTX2`, or `FONT`. Determines the file extension and default MIME type the daemon assigns (`EXT_BY_TYPE` / `mimeTypeForType` in `asset-cache.ts`). |
+| `type` | `IRAssetType` | yes | `PNG`, `JPEG`, `SVG`, `WEBP`, `KTX2`, or `FONT`. Determines the file extension and default MIME type the daemon assigns (`EXT_BY_TYPE` / `mimeTypeForType` in `asset-cache.ts`). |
 | `url` | `string \| undefined` | optional | Remote or local source URL; when present without inline bytes, the daemon downloads it (15s timeout, 64MB cap, 3 retries with backoff — see `AssetCache.download()`). |
 | `localPath` | `string \| undefined` | optional (daemon-populated) | Set by the daemon after it stores the asset on disk (`<cacheDir>/objects/<hash[0:2]>/<hash>.<ext>`); absolute path, safe for an engine to read directly if it shares a filesystem with the daemon. Not set by the extractor. |
 | `width` / `height` | `number \| undefined` | optional | Pixel dimensions, when known at extraction/caching time; useful for pre-allocating textures before bytes are fully received. |
 | `mimeType` | `string` | yes | Concrete MIME type (`image/png`, `image/svg+xml`, `image/webp`, `image/ktx2`, `font/ttf`), assigned authoritatively by the daemon on storage. |
 
-PNG assets are, by default, transcoded to WebP by the daemon
-(`AssetCache.convertToWebP()`, quality 85 by default, configurable via
-`--webp-quality`/`enableWebpConversion`) **unless** the `sharp` native module
-is unavailable, in which case the daemon degrades gracefully and forwards the
-original PNG bytes with a warning log rather than failing the sync.
+`hash` is always the SHA-256 of the bytes the plugin sent, and it is what
+`imageHash` fields elsewhere in the document refer to. When the daemon is
+started with `--webp`, PNG and JPEG assets are re-encoded as WebP
+(`AssetCache.convertToWebP()`, quality 85) and forwarded with `type: "WEBP"`
+under that same hash; this is off by default, and if the `sharp` native module
+is unavailable the original bytes are forwarded unchanged.
 
 ---
 

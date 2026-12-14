@@ -161,6 +161,7 @@ export const IRLayoutSchema: z.ZodType<IRLayout> = z.object({
   itemSpacing: z.number(),
   counterAxisSpacing: z.number().optional(),
   layoutWrap: IRLayoutWrapSchema,
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -449,6 +450,7 @@ export const IRImageRefSchema: z.ZodType<IRImageRef> = z.object({
 
 const IRAssetTypeSchema = z.union([
   z.literal("PNG"),
+  z.literal("JPEG"),
   z.literal("SVG"),
   z.literal("WEBP"),
   z.literal("KTX2"),
@@ -499,6 +501,86 @@ const IRNodeTypeSchema = z.union([
   z.literal("INSTANCE"),
 ]);
 
+const IRInteractionSchema = z
+  .object({
+    trigger: z.literal("ON_CLICK"),
+    action: z.union([
+      z.literal("NAVIGATE"),
+      z.literal("OVERLAY"),
+      z.literal("BACK"),
+      z.literal("CLOSE_OVERLAY"),
+      z.literal("OPEN_URL"),
+      z.literal("EVENT"),
+      z.literal("SET_VISIBILITY"),
+      z.literal("OPEN_LEVEL"),
+      z.literal("QUIT"),
+    ]),
+    destinationId: z.string().optional(),
+    destinationName: z.string().optional(),
+    url: z.string().optional(),
+    eventName: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/).optional(),
+    targetId: z.string().optional(),
+    targetName: z.string().optional(),
+    visibility: z.union([z.literal("SHOW"), z.literal("HIDE"), z.literal("TOGGLE")]).optional(),
+    levelName: z.string().optional(),
+  })
+  .refine((interaction) => (interaction.action !== "NAVIGATE" && interaction.action !== "OVERLAY") || !!interaction.destinationId, {
+    message: "NAVIGATE and OVERLAY need a destinationId",
+  })
+  .refine((interaction) => interaction.action !== "OPEN_URL" || !!interaction.url, {
+    message: "OPEN_URL needs a url",
+  })
+  .refine((interaction) => interaction.action !== "EVENT" || !!interaction.eventName, {
+    message: "EVENT needs an eventName",
+  })
+  .refine((interaction) => interaction.action !== "SET_VISIBILITY" || (!!interaction.targetId && !!interaction.visibility), {
+    message: "SET_VISIBILITY needs a targetId and a visibility",
+  })
+  .refine((interaction) => interaction.action !== "OPEN_LEVEL" || !!interaction.levelName, {
+    message: "OPEN_LEVEL needs a levelName",
+  });
+
+const IRLogicNodeSchema = z
+  .object({
+    id: z.string().min(1),
+    x: z.number(),
+    y: z.number(),
+    event: z
+      .union([z.literal("CLICKED"), z.literal("PRESSED"), z.literal("RELEASED"), z.literal("HOVERED"), z.literal("UNHOVERED")])
+      .optional(),
+    action: IRInteractionSchema.optional(),
+    delay: z.number().min(0).max(3600).optional(),
+    sequence: z.number().int().min(2).max(8).optional(),
+    print: z.string().optional(),
+  })
+  .refine(
+    (node) =>
+      [node.event, node.action, node.delay, node.sequence, node.print].filter((value) => value !== undefined).length === 1,
+    { message: "a logic node is exactly one of event, action, delay, sequence or print" }
+  );
+
+const IRLogicGraphSchema = z
+  .object({
+    nodes: z.array(IRLogicNodeSchema),
+    links: z.array(z.object({ from: z.string(), fromPin: z.string(), to: z.string() })),
+  })
+  .refine((graph) => new Set(graph.nodes.map((node) => node.id)).size === graph.nodes.length, {
+    message: "logic node ids must be unique",
+  })
+  .refine(
+    (graph) => {
+      const ids = new Set(graph.nodes.map((node) => node.id));
+      return graph.links.every((link) => ids.has(link.from) && ids.has(link.to));
+    },
+    { message: "every link must connect two nodes of the graph" }
+  );
+
+const IRStateStylesSchema = z.object({
+  hovered: IRStyleSchema.optional(),
+  pressed: IRStyleSchema.optional(),
+  disabled: IRStyleSchema.optional(),
+});
+
 // `z.lazy` is required because IRNode is recursive via `children`.
 export const IRNodeSchema: z.ZodType<IRNode> = z.lazy(() =>
   z.object({
@@ -516,6 +598,11 @@ export const IRNodeSchema: z.ZodType<IRNode> = z.lazy(() =>
     image: IRImageRefSchema.optional(),
     componentKey: z.string().optional(),
     variantProperties: z.record(z.string(), z.string()).optional(),
+    role: z.literal("BUTTON").optional(),
+    clipsContent: z.boolean().optional(),
+    interactions: z.array(IRInteractionSchema).optional(),
+    logic: IRLogicGraphSchema.optional(),
+    stateStyles: IRStateStylesSchema.optional(),
     constraints: IRConstraintsSchema,
   })
 );

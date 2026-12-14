@@ -1,56 +1,82 @@
 /**
  * extractor.ts
  *
- * Core Figma -> IR converter. Runs in the Figma plugin main thread (has
- * access to the `figma` global and the document API, but NOT to
- * WebSocket/DOM). All Figma async APIs (font loading, geometry, image
- * export) are properly awaited. Every per-node conversion is isolated in a
- * try/catch so a single malformed/unsupported node cannot abort extraction
- * of the rest of the document.
+ * Figma -> FigmaBridge IR converter. Runs in the Figma plugin main thread
+ * (has access to the `figma` global and the document API, but NOT to
+ * WebSocket/DOM).
+ *
+ * Everything this file returns conforms to the canonical IR in
+ * `ir-types.ts` (a generated copy of figmabridge-core/src/ir.ts): every
+ * required field is always present and every enum is mapped onto the IR's
+ * own values, so the output validates against FigmaBridgeIR.v1.json.
+ *
+ * Each per-node conversion is isolated in a try/catch so one malformed or
+ * unsupported node cannot abort extraction of the rest of the document.
  */
 
-import {
-  IRAlignment,
-  IRAsset,
+import type {
+  IRBlendMode,
   IRColor,
-  IRCornerRadii,
+  IRConstraints,
+  IRConstraintValue,
+  IRCounterAxisAlign,
   IRDesignTokens,
-  IRDimension,
+  IRDimensionMode,
   IRDocument,
   IREffect,
-  IREffectType,
-  IRFontStyle,
+  IRGradientStop,
+  IRGradientTransform,
+  IRImageRef,
   IRImageScaleMode,
+  IRInteraction,
   IRLayout,
+  IRLogicGraph,
   IRLayoutMode,
+  IRLetterSpacing,
+  IRLineHeight,
   IRNode,
   IRNodeType,
   IRPaint,
-  IRPaintType,
-  IRSizingMode,
+  IRPrimaryAxisAlign,
+  IRStateStyles,
+  IRStrokeAlign,
   IRStyle,
   IRText,
   IRTextAutoResize,
   IRTextCase,
   IRTextDecoration,
+  IRTextStyleToken,
   IRVector,
-  IRVectorGeometry,
+  IRVectorPath,
 } from "./ir-types";
+import { findStateVariants, reactionsToInteractions } from "./actions";
+import type { ReactionLike, StateName } from "./actions";
+import { LOGIC_PLUGIN_DATA_KEY, flattenEvent, mergePrototypeLinks, nameGraphActions, parseStoredGraph } from "./logic";
 
 // ---------------------------------------------------------------------------
-// Module-level state (reset per extraction run)
+// Result type
 // ---------------------------------------------------------------------------
 
-/** Collected during a single extractDocument() run; reset at the start of each run. */
-let seenImageHashes: Set<string> = new Set();
-
-/** Collected named styles referenced by extracted nodes, keyed by style id. */
-let seenColorStyles: Map<string, IRColor> = new Map();
-
-function resetCollectors(): void {
-  seenImageHashes = new Set();
-  seenColorStyles = new Map();
+export interface ExtractionResult {
+  /**
+   * The extracted document. `assets` is empty and every `imageHash` is
+   * still Figma's own image hash: the UI thread, which has the image bytes
+   * and can hash them, rewrites both before the document goes on the wire.
+   */
+  document: IRDocument;
+  /** Figma image hashes referenced anywhere in `document`. */
+  imageHashes: string[];
+  /**
+   * Pictures rendered during this extraction (icons, emoji text), by the key
+   * that stands in for an image hash in `document`. Only newly rendered
+   * pictures are listed; an unchanged node keeps the key it had before.
+   */
+  rasters: Map<string, Uint8Array>;
 }
+
+// ---------------------------------------------------------------------------
+// Logging
+// ---------------------------------------------------------------------------
 
 function logWarn(message: string): void {
   // eslint-disable-next-line no-console
@@ -64,162 +90,130 @@ function logError(message: string, err: unknown): void {
 }
 
 // ---------------------------------------------------------------------------
-// figma.mixed helpers
+// Small helpers
 // ---------------------------------------------------------------------------
 
-/** Type guard for the figma.mixed sentinel, which has type `symbol`. */
+/** True for the figma.mixed sentinel (a property whose value differs across a selection/range). */
 function isMixed(value: unknown): value is typeof figma.mixed {
   return value === figma.mixed;
 }
 
-// ---------------------------------------------------------------------------
-// Color / paint conversion
-// ---------------------------------------------------------------------------
-
-function rgbToIRColor(rgb: RGB, opacity?: number): IRColor {
-  return {
-    r: rgb.r,
-    g: rgb.g,
-    b: rgb.b,
-    a: opacity === undefined ? 1 : clamp01(opacity),
-  };
+/** Returns `value` if it is a finite number, else `fallback`. Guards against NaN/mixed/undefined. */
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-function clamp01(n: number): number {
-  if (Number.isNaN(n)) return 1;
-  return Math.min(1, Math.max(0, n));
+function clamp01(value: unknown, fallback = 1): number {
+  return Math.min(1, Math.max(0, num(value, fallback)));
 }
 
-function mapImageScaleMode(mode: ImagePaint["scaleMode"]): IRImageScaleMode {
-  // Figma's CROP has no engine-side equivalent in the IR schema; STRETCH is
-  // the closest semantic (image fills the frame, aspect not preserved).
+/** Reads a property that may not exist on this node type, without `any`. */
+function prop<T>(node: object, key: string): T | undefined {
+  return (node as Record<string, unknown>)[key] as T | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Paints
+// ---------------------------------------------------------------------------
+
+function toColor(rgb: { r: number; g: number; b: number }, alpha: unknown = 1): IRColor {
+  return { r: clamp01(rgb.r, 0), g: clamp01(rgb.g, 0), b: clamp01(rgb.b, 0), a: clamp01(alpha) };
+}
+
+function mapImageScaleMode(mode: string | undefined): IRImageScaleMode {
   switch (mode) {
-    case "FILL":
-      return "FILL";
     case "FIT":
       return "FIT";
-    case "CROP":
-      return "STRETCH";
     case "TILE":
       return "TILE";
+    // CROP is a FILL with an extra transform the IR does not carry.
+    case "CROP":
+    case "FILL":
     default:
       return "FILL";
   }
 }
 
-function gradientTransformToArray(transform: Transform): number[] {
-  // Figma gradientTransform is a 2x3 matrix: [[a, c, e], [b, d, f]]
-  // Flatten to [a, b, c, d, e, f] (standard 2D affine order).
-  const a = transform[0][0];
-  const c = transform[0][1];
-  const e = transform[0][2];
-  const b = transform[1][0];
-  const d = transform[1][1];
-  const f = transform[1][2];
-  return [a, b, c, d, e, f];
+/**
+ * Flattens Figma's 2x3 gradientTransform [[a, c, tx], [b, d, ty]] into the
+ * IR's [a, b, c, d, tx, ty] tuple (see docs/ir-schema.md §4.2.1).
+ */
+function toGradientTransform(transform: unknown): IRGradientTransform {
+  const rows = transform as number[][] | undefined;
+  if (!rows || rows.length < 2) {
+    return [1, 0, 0, 1, 0, 0];
+  }
+  return [
+    num(rows[0][0], 1),
+    num(rows[1][0], 0),
+    num(rows[0][1], 0),
+    num(rows[1][1], 1),
+    num(rows[0][2], 0),
+    num(rows[1][2], 0),
+  ];
 }
 
-function convertPaint(paint: Paint): IRPaint | null {
-  try {
-    if (!paint) return null;
-    const visible = paint.visible !== false;
-    const opacity = paint.opacity === undefined ? 1 : clamp01(paint.opacity);
-    const blendMode = paint.blendMode ?? "NORMAL";
+/** Optional paint fields are only emitted when they differ from the IR defaults (opaque, visible). */
+function paintExtras(paint: Paint): { opacity?: number; visible?: boolean } {
+  const extras: { opacity?: number; visible?: boolean } = {};
+  const opacity = clamp01(paint.opacity);
+  if (opacity !== 1) extras.opacity = opacity;
+  if (paint.visible === false) extras.visible = false;
+  return extras;
+}
 
-    if (paint.type === "SOLID") {
-      const solid = paint as SolidPaint;
-      // Compose paint opacity into alpha channel per spec.
-      const color = rgbToIRColor(solid.color, opacity);
-      const result: IRPaint = {
-        type: "SOLID" as IRPaintType,
-        visible,
-        opacity,
-        blendMode,
-        color,
-      };
-      return result;
-    }
-
-    if (paint.type === "GRADIENT_LINEAR" || paint.type === "GRADIENT_RADIAL") {
+function convertPaint(paint: Paint, imageHashes: Set<string>): IRPaint | null {
+  switch (paint.type) {
+    case "SOLID":
+      return { type: "SOLID", color: toColor(paint.color), ...paintExtras(paint) };
+    case "GRADIENT_LINEAR":
+    case "GRADIENT_RADIAL":
+    case "GRADIENT_ANGULAR":
+    case "GRADIENT_DIAMOND": {
       const gradient = paint as GradientPaint;
-      const stops = gradient.gradientStops.map((stop) => ({
-        color: rgbToIRColor(
-          { r: stop.color.r, g: stop.color.g, b: stop.color.b },
-          stop.color.a
-        ),
-        position: stop.position,
+      const gradientStops: IRGradientStop[] = gradient.gradientStops.map((stop) => ({
+        position: clamp01(stop.position, 0),
+        color: toColor(stop.color, stop.color.a),
       }));
-      const result: IRPaint = {
-        type: (paint.type === "GRADIENT_LINEAR"
-          ? "GRADIENT_LINEAR"
-          : "GRADIENT_RADIAL") as IRPaintType,
-        visible,
-        opacity,
-        blendMode,
-        gradientStops: stops,
-        gradientTransform: gradientTransformToArray(gradient.gradientTransform),
+      return {
+        // The IR has linear and radial gradients; angular and diamond
+        // gradients are approximated by a radial one with the same stops.
+        type: paint.type === "GRADIENT_LINEAR" ? "GRADIENT_LINEAR" : "GRADIENT_RADIAL",
+        gradientStops,
+        gradientTransform: toGradientTransform(gradient.gradientTransform),
+        ...paintExtras(paint),
       };
-      return result;
     }
-
-    if (paint.type === "IMAGE") {
+    case "IMAGE": {
       const image = paint as ImagePaint;
-      if (image.imageHash) {
-        seenImageHashes.add(image.imageHash);
-      }
-      const result: IRPaint = {
-        type: "IMAGE" as IRPaintType,
-        visible,
-        opacity,
-        blendMode,
-        imageHash: image.imageHash ?? undefined,
+      if (!image.imageHash) return null;
+      imageHashes.add(image.imageHash);
+      return {
+        type: "IMAGE",
+        imageHash: image.imageHash,
         scaleMode: mapImageScaleMode(image.scaleMode),
+        ...paintExtras(paint),
       };
-      return result;
     }
-
-    // GRADIENT_ANGULAR / GRADIENT_DIAMOND and any future paint types are not
-    // part of IR v1's paint union; approximate as a radial gradient so
-    // downstream consumers still get color data instead of nothing.
-    if (paint.type === "GRADIENT_ANGULAR" || paint.type === "GRADIENT_DIAMOND") {
-      const gradient = paint as GradientPaint;
-      const stops = gradient.gradientStops.map((stop) => ({
-        color: rgbToIRColor(
-          { r: stop.color.r, g: stop.color.g, b: stop.color.b },
-          stop.color.a
-        ),
-        position: stop.position,
-      }));
-      logWarn(`Approximating unsupported paint type ${paint.type} as GRADIENT_RADIAL`);
-      const result: IRPaint = {
-        type: "GRADIENT_RADIAL" as IRPaintType,
-        visible,
-        opacity,
-        blendMode,
-        gradientStops: stops,
-        gradientTransform: gradientTransformToArray(gradient.gradientTransform),
-      };
-      return result;
-    }
-
-    logWarn(`Unknown paint type encountered: ${(paint as Paint).type}`);
-    return null;
-  } catch (err) {
-    logError("Failed to convert paint", err);
-    return null;
+    default:
+      // VIDEO, PATTERN and future paint types have no IR equivalent.
+      return null;
   }
 }
 
-function convertPaints(paints: Paint[] | PluginAPI["mixed"]): IRPaint[] {
-  if (isMixed(paints)) {
-    logWarn("Mixed paints encountered on a single property lookup; treating as empty list");
+function convertPaints(paints: unknown, imageHashes: Set<string>): IRPaint[] {
+  if (!Array.isArray(paints)) {
+    // undefined, or figma.mixed (e.g. text with several fill colors).
     return [];
   }
-  const list = paints as Paint[];
   const result: IRPaint[] = [];
-  for (const p of list) {
-    const converted = convertPaint(p);
-    if (converted) result.push(converted);
+  for (const paint of paints as Paint[]) {
+    try {
+      const converted = convertPaint(paint, imageHashes);
+      if (converted) result.push(converted);
+    } catch (err) {
+      logError("Failed to convert paint", err);
+    }
   }
   return result;
 }
@@ -228,58 +222,25 @@ function convertPaints(paints: Paint[] | PluginAPI["mixed"]): IRPaint[] {
 // Effects
 // ---------------------------------------------------------------------------
 
-function mapEffectType(type: Effect["type"]): IREffectType | null {
-  switch (type) {
-    case "DROP_SHADOW":
-      return "DROP_SHADOW";
-    case "INNER_SHADOW":
-      return "INNER_SHADOW";
-    case "LAYER_BLUR":
-      return "LAYER_BLUR";
-    case "BACKGROUND_BLUR":
-      return "BACKGROUND_BLUR";
-    default:
-      return null;
-  }
-}
-
-function convertEffects(effects: readonly Effect[] | PluginAPI["mixed"]): IREffect[] {
-  if (isMixed(effects)) {
-    logWarn("Mixed effects encountered; treating as empty list");
-    return [];
-  }
-  const list = effects as readonly Effect[];
+function convertEffects(effects: unknown): IREffect[] {
+  if (!Array.isArray(effects)) return [];
   const result: IREffect[] = [];
-  for (const effect of list) {
+  for (const effect of effects as Effect[]) {
     try {
-      const mapped = mapEffectType(effect.type);
-      if (!mapped) {
-        logWarn(`Skipping unsupported effect type: ${effect.type}`);
-        continue;
-      }
-      if (mapped === "DROP_SHADOW" || mapped === "INNER_SHADOW") {
-        const shadow = effect as DropShadowEffect | InnerShadowEffect;
+      const visible = effect.visible !== false;
+      if (effect.type === "DROP_SHADOW" || effect.type === "INNER_SHADOW") {
         result.push({
-          type: mapped,
-          visible: shadow.visible,
-          radius: shadow.radius,
-          color: rgbToIRColor(
-            { r: shadow.color.r, g: shadow.color.g, b: shadow.color.b },
-            shadow.color.a
-          ),
-          offsetX: shadow.offset.x,
-          offsetY: shadow.offset.y,
-          spread: shadow.spread ?? 0,
-          blendMode: shadow.blendMode ?? "NORMAL",
+          type: effect.type,
+          color: toColor(effect.color, effect.color.a),
+          offset: { x: num(effect.offset.x), y: num(effect.offset.y) },
+          radius: num(effect.radius),
+          spread: num(effect.spread),
+          visible,
         });
-      } else {
-        const blur = effect as BlurEffect;
-        result.push({
-          type: mapped,
-          visible: blur.visible,
-          radius: blur.radius,
-        });
+      } else if (effect.type === "LAYER_BLUR" || effect.type === "BACKGROUND_BLUR") {
+        result.push({ type: effect.type, radius: num(effect.radius), visible });
       }
+      // NOISE, TEXTURE, GLASS and future effect types have no IR equivalent.
     } catch (err) {
       logError("Failed to convert effect", err);
     }
@@ -288,66 +249,102 @@ function convertEffects(effects: readonly Effect[] | PluginAPI["mixed"]): IREffe
 }
 
 // ---------------------------------------------------------------------------
-// Corner radii
+// Style
 // ---------------------------------------------------------------------------
 
-interface CornerRadiusCapableNode {
-  cornerRadius?: number | typeof figma.mixed;
-  topLeftRadius?: number;
-  topRightRadius?: number;
-  bottomRightRadius?: number;
-  bottomLeftRadius?: number;
+const IR_BLEND_MODES: ReadonlySet<string> = new Set([
+  "NORMAL",
+  "DARKEN",
+  "MULTIPLY",
+  "COLOR_BURN",
+  "LIGHTEN",
+  "SCREEN",
+  "COLOR_DODGE",
+  "OVERLAY",
+  "SOFT_LIGHT",
+  "HARD_LIGHT",
+  "DIFFERENCE",
+  "EXCLUSION",
+  "HUE",
+  "SATURATION",
+  "COLOR",
+  "LUMINOSITY",
+]);
+
+function mapBlendMode(mode: unknown): IRBlendMode {
+  if (typeof mode === "string" && IR_BLEND_MODES.has(mode)) {
+    return mode as IRBlendMode;
+  }
+  // The IR has no linear burn/dodge; use the nearest non-linear mode.
+  if (mode === "LINEAR_BURN") return "COLOR_BURN";
+  if (mode === "LINEAR_DODGE") return "COLOR_DODGE";
+  // PASS_THROUGH (the default for groups/frames) composites like NORMAL.
+  return "NORMAL";
 }
 
-function extractCornerRadius(node: SceneNode): { cornerRadius?: number; cornerRadii?: IRCornerRadii } {
-  const n = node as unknown as CornerRadiusCapableNode;
-  if (n.cornerRadius === undefined) {
-    return {};
+function mapStrokeAlign(align: unknown): IRStrokeAlign {
+  return align === "CENTER" || align === "OUTSIDE" ? align : "INSIDE";
+}
+
+function extractCornerRadius(node: SceneNode): IRStyle["cornerRadius"] {
+  const uniform = prop<number | symbol>(node, "cornerRadius");
+  if (typeof uniform === "number") {
+    return num(uniform);
   }
-  if (!isMixed(n.cornerRadius)) {
-    return { cornerRadius: n.cornerRadius as number };
-  }
-  // Mixed corner radii: use per-corner values when available.
-  if (
-    typeof n.topLeftRadius === "number" &&
-    typeof n.topRightRadius === "number" &&
-    typeof n.bottomRightRadius === "number" &&
-    typeof n.bottomLeftRadius === "number"
-  ) {
+  const topLeft = prop<number>(node, "topLeftRadius");
+  if (typeof topLeft === "number") {
     return {
-      cornerRadii: {
-        topLeft: n.topLeftRadius,
-        topRight: n.topRightRadius,
-        bottomRight: n.bottomRightRadius,
-        bottomLeft: n.bottomLeftRadius,
-      },
+      topLeft: num(topLeft),
+      topRight: num(prop<number>(node, "topRightRadius")),
+      bottomRight: num(prop<number>(node, "bottomRightRadius")),
+      bottomLeft: num(prop<number>(node, "bottomLeftRadius")),
     };
   }
-  logWarn(`Node ${node.id} has mixed cornerRadius but no per-corner values available`);
-  return {};
+  return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Layout mapping
-// ---------------------------------------------------------------------------
-
-function mapLayoutMode(mode: BaseFrameMixin["layoutMode"]): IRLayoutMode {
-  switch (mode) {
-    case "HORIZONTAL":
-      return "HORIZONTAL";
-    case "VERTICAL":
-      return "VERTICAL";
-    default:
-      return "NONE";
+function extractStrokeWeight(node: SceneNode): number {
+  const weight = prop<number | symbol>(node, "strokeWeight");
+  if (typeof weight === "number") {
+    return num(weight);
   }
+  // Mixed per-side weights: the IR carries one weight, so use the heaviest.
+  return Math.max(
+    num(prop<number>(node, "strokeTopWeight")),
+    num(prop<number>(node, "strokeRightWeight")),
+    num(prop<number>(node, "strokeBottomWeight")),
+    num(prop<number>(node, "strokeLeftWeight"))
+  );
 }
 
-function mapPrimaryAxisAlign(
-  align: BaseFrameMixin["primaryAxisAlignItems"] | undefined
-): IRAlignment {
+/**
+ * Extracts the box style of a node. Text nodes return no fills here: a text
+ * node's fills color its glyphs and are reported in `IRText.fills` instead.
+ */
+function extractStyle(node: SceneNode, imageHashes: Set<string>): IRStyle {
+  const strokes = convertPaints(prop(node, "strokes"), imageHashes);
+  return {
+    fills: node.type === "TEXT" ? [] : convertPaints(prop(node, "fills"), imageHashes),
+    strokes,
+    strokeWeight: strokes.length > 0 ? extractStrokeWeight(node) : 0,
+    strokeAlign: mapStrokeAlign(prop(node, "strokeAlign")),
+    cornerRadius: extractCornerRadius(node),
+    effects: convertEffects(prop(node, "effects")),
+    blendMode: mapBlendMode(prop(node, "blendMode")),
+    opacity: clamp01(prop(node, "opacity")),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+function mapLayoutMode(mode: unknown): IRLayoutMode {
+  return mode === "HORIZONTAL" || mode === "VERTICAL" ? mode : "NONE";
+}
+
+function mapPrimaryAxisAlign(align: unknown): IRPrimaryAxisAlign {
   switch (align) {
-    case "MIN":
-      return "START";
     case "CENTER":
       return "CENTER";
     case "MAX":
@@ -359,202 +356,125 @@ function mapPrimaryAxisAlign(
   }
 }
 
-function mapCounterAxisAlign(
-  align: BaseFrameMixin["counterAxisAlignItems"] | undefined
-): IRAlignment {
+function mapCounterAxisAlign(align: unknown): IRCounterAxisAlign {
   switch (align) {
-    case "MIN":
-      return "START";
     case "CENTER":
       return "CENTER";
     case "MAX":
       return "END";
-    case "BASELINE":
+    default:
+      // MIN and BASELINE.
       return "START";
-    default:
-      return "STRETCH";
   }
 }
 
-function mapSizingMode(
-  mode: BaseFrameMixin["primaryAxisSizingMode"] | BaseFrameMixin["counterAxisSizingMode"] | undefined
-): IRSizingMode {
-  switch (mode) {
-    case "FIXED":
-      return "FIXED";
-    case "AUTO":
-      return "HUG_CONTENT";
-    default:
-      return "FIXED";
+/**
+ * How the node sizes itself along one axis. Prefers Figma's
+ * layoutSizingHorizontal/Vertical; falls back to the older
+ * layoutGrow/layoutAlign and *AxisSizingMode properties.
+ */
+function resolveSizing(node: SceneNode, axis: "HORIZONTAL" | "VERTICAL"): IRDimensionMode {
+  const modern = prop<string>(node, axis === "HORIZONTAL" ? "layoutSizingHorizontal" : "layoutSizingVertical");
+  if (modern === "HUG") return "HUG_CONTENT";
+  if (modern === "FILL") return "FILL_CONTAINER";
+  if (modern === "FIXED") return "FIXED";
+
+  const parentMode = node.parent ? mapLayoutMode(prop(node.parent, "layoutMode")) : "NONE";
+  if (parentMode !== "NONE") {
+    const alongParentPrimary = parentMode === axis;
+    if (alongParentPrimary && prop<number>(node, "layoutGrow") === 1) return "FILL_CONTAINER";
+    if (!alongParentPrimary && prop<string>(node, "layoutAlign") === "STRETCH") return "FILL_CONTAINER";
   }
+
+  const ownMode = mapLayoutMode(prop(node, "layoutMode"));
+  if (ownMode !== "NONE") {
+    const sizingMode = prop<string>(node, ownMode === axis ? "primaryAxisSizingMode" : "counterAxisSizingMode");
+    if (sizingMode === "AUTO") return "HUG_CONTENT";
+  }
+
+  if (node.type === "TEXT") {
+    const autoResize = prop<string>(node, "textAutoResize");
+    if (autoResize === "WIDTH_AND_HEIGHT") return "HUG_CONTENT";
+    if (autoResize === "HEIGHT" && axis === "VERTICAL") return "HUG_CONTENT";
+  }
+  return "FIXED";
 }
 
-function mapLayoutAlignToIR(layoutAlign: string | undefined): IRAlignment | undefined {
-  switch (layoutAlign) {
-    case "MIN":
-      return "START";
-    case "CENTER":
-      return "CENTER";
-    case "MAX":
-      return "END";
-    case "STRETCH":
-      return "STRETCH";
-    case "INHERIT":
-      return undefined;
-    default:
-      return undefined;
+/**
+ * Position of `node` relative to its parent's top-left corner. Figma
+ * reports the children of groups and boolean operations relative to the
+ * nearest enclosing frame instead, so those are rebased onto the parent.
+ */
+function resolvePosition(node: SceneNode): { x: number; y: number } {
+  let x = num(prop<number>(node, "x"));
+  let y = num(prop<number>(node, "y"));
+  const parent = node.parent;
+  if (parent && (parent.type === "GROUP" || parent.type === "BOOLEAN_OPERATION")) {
+    x -= num(prop<number>(parent, "x"));
+    y -= num(prop<number>(parent, "y"));
   }
-}
-
-function toDimension(value: number, sizing: IRSizingMode): IRDimension {
-  if (sizing === "FIXED") {
-    return { value, unit: "PX" };
-  }
-  return { value, unit: "AUTO" };
-}
-
-function hasAutoLayoutProps(node: SceneNode): node is FrameNode | ComponentNode | ComponentSetNode | InstanceNode {
-  return (
-    "layoutMode" in node &&
-    "primaryAxisAlignItems" in node &&
-    "counterAxisAlignItems" in node
-  );
+  return { x, y };
 }
 
 function extractLayout(node: SceneNode): IRLayout {
-  const width = "width" in node ? node.width : 0;
-  const height = "height" in node ? node.height : 0;
-  const x = "x" in node ? node.x : 0;
-  const y = "y" in node ? node.y : 0;
+  const mode = mapLayoutMode(prop(node, "layoutMode"));
+  const horizontal = resolveSizing(node, "HORIZONTAL");
+  const vertical = resolveSizing(node, "VERTICAL");
+  const wraps = mode !== "NONE" && prop<string>(node, "layoutWrap") === "WRAP";
 
-  const layoutGrow = "layoutGrow" in node ? (node as LayoutMixin).layoutGrow : undefined;
-  const layoutAlign =
-    "layoutAlign" in node ? mapLayoutAlignToIR((node as LayoutMixin).layoutAlign) : undefined;
-
-  let mode: IRLayoutMode = "NONE";
-  let primaryAxisAlign: IRAlignment = "START";
-  let counterAxisAlign: IRAlignment = "STRETCH";
-  let primaryAxisSizing: IRSizingMode = "FIXED";
-  let counterAxisSizing: IRSizingMode = "FIXED";
-  let paddingLeft = 0;
-  let paddingRight = 0;
-  let paddingTop = 0;
-  let paddingBottom = 0;
-  let itemSpacing = 0;
-  let counterAxisSpacing = 0;
-  let wrap = false;
-  let inferred = false;
-
-  if (hasAutoLayoutProps(node)) {
-    const frame = node;
-    mode = mapLayoutMode(frame.layoutMode);
-
-    if (mode === "NONE") {
-      // Try inferredAutoLayout (read-only heuristic layout Figma computes
-      // for non-auto-layout frames whose children happen to look aligned).
-      const inferredLayout = (frame as FrameNode).inferredAutoLayout;
-      if (inferredLayout) {
-        inferred = true;
-        mode = mapLayoutMode(inferredLayout.layoutMode);
-        primaryAxisAlign = mapPrimaryAxisAlign(inferredLayout.primaryAxisAlignItems);
-        counterAxisAlign = mapCounterAxisAlign(inferredLayout.counterAxisAlignItems);
-        primaryAxisSizing = mapSizingMode(inferredLayout.primaryAxisSizingMode);
-        counterAxisSizing = mapSizingMode(inferredLayout.counterAxisSizingMode);
-        paddingLeft = inferredLayout.paddingLeft ?? 0;
-        paddingRight = inferredLayout.paddingRight ?? 0;
-        paddingTop = inferredLayout.paddingTop ?? 0;
-        paddingBottom = inferredLayout.paddingBottom ?? 0;
-        itemSpacing = inferredLayout.itemSpacing ?? 0;
-        counterAxisSpacing =
-          (inferredLayout as { counterAxisSpacing?: number }).counterAxisSpacing ?? 0;
-      }
-    } else {
-      primaryAxisAlign = mapPrimaryAxisAlign(frame.primaryAxisAlignItems);
-      counterAxisAlign = mapCounterAxisAlign(frame.counterAxisAlignItems);
-      primaryAxisSizing = mapSizingMode(frame.primaryAxisSizingMode);
-      counterAxisSizing = mapSizingMode(frame.counterAxisSizingMode);
-      paddingLeft = frame.paddingLeft ?? 0;
-      paddingRight = frame.paddingRight ?? 0;
-      paddingTop = frame.paddingTop ?? 0;
-      paddingBottom = frame.paddingBottom ?? 0;
-      itemSpacing = frame.itemSpacing ?? 0;
-      counterAxisSpacing = (frame as { counterAxisSpacing?: number }).counterAxisSpacing ?? 0;
-      wrap = (frame as { layoutWrap?: string }).layoutWrap === "WRAP";
-    }
-  }
-
-  return {
+  const layout: IRLayout = {
     mode,
-    primaryAxisAlign,
-    counterAxisAlign,
-    primaryAxisSizing,
-    counterAxisSizing,
-    paddingLeft,
-    paddingRight,
-    paddingTop,
-    paddingBottom,
-    itemSpacing,
-    counterAxisSpacing,
-    wrap,
-    inferred,
-    layoutGrow,
-    layoutAlign,
-    width: toDimension(width, primaryAxisSizing === "FIXED" ? "FIXED" : primaryAxisSizing),
-    height: toDimension(height, counterAxisSizing === "FIXED" ? "FIXED" : counterAxisSizing),
-    x,
-    y,
+    primaryAxisAlign: mode === "NONE" ? "START" : mapPrimaryAxisAlign(prop(node, "primaryAxisAlignItems")),
+    counterAxisAlign: mode === "NONE" ? "START" : mapCounterAxisAlign(prop(node, "counterAxisAlignItems")),
+    // Primary axis is horizontal unless this node lays its children out vertically.
+    primaryAxisSizing: mode === "VERTICAL" ? vertical : horizontal,
+    counterAxisSizing: mode === "VERTICAL" ? horizontal : vertical,
+    width: { mode: horizontal, value: num(prop<number>(node, "width")) },
+    height: { mode: vertical, value: num(prop<number>(node, "height")) },
+    padding:
+      mode === "NONE"
+        ? { top: 0, right: 0, bottom: 0, left: 0 }
+        : {
+            top: num(prop<number>(node, "paddingTop")),
+            right: num(prop<number>(node, "paddingRight")),
+            bottom: num(prop<number>(node, "paddingBottom")),
+            left: num(prop<number>(node, "paddingLeft")),
+          },
+    itemSpacing: mode === "NONE" ? 0 : num(prop<number>(node, "itemSpacing")),
+    layoutWrap: wraps ? "WRAP" : "NO_WRAP",
+    position: resolvePosition(node),
   };
+  if (wraps) {
+    layout.counterAxisSpacing = num(prop<number>(node, "counterAxisSpacing"), layout.itemSpacing);
+  }
+  return layout;
 }
 
-// ---------------------------------------------------------------------------
-// Style extraction
-// ---------------------------------------------------------------------------
-
-function extractStyle(node: SceneNode): IRStyle {
-  const fills: IRPaint[] =
-    "fills" in node && node.fills !== undefined ? convertPaints(node.fills as Paint[] | typeof figma.mixed) : [];
-  const strokes: IRPaint[] =
-    "strokes" in node && node.strokes !== undefined ? convertPaints(node.strokes as Paint[]) : [];
-
-  let strokeWeight = 0;
-  if ("strokeWeight" in node) {
-    const sw = (node as MinimalStrokesMixin).strokeWeight;
-    strokeWeight = isMixed(sw) ? 0 : (sw as number);
+function mapConstraint(value: unknown): IRConstraintValue {
+  switch (value) {
+    case "CENTER":
+    case "MAX":
+    case "STRETCH":
+    case "SCALE":
+      return value;
+    default:
+      return "MIN";
   }
+}
 
-  let strokeAlign: "INSIDE" | "OUTSIDE" | "CENTER" = "INSIDE";
-  if ("strokeAlign" in node) {
-    strokeAlign = (node as MinimalStrokesMixin).strokeAlign as "INSIDE" | "OUTSIDE" | "CENTER";
-  }
-
-  const { cornerRadius, cornerRadii } = extractCornerRadius(node);
-
-  const effects: IREffect[] =
-    "effects" in node && node.effects !== undefined
-      ? convertEffects(node.effects as readonly Effect[] | typeof figma.mixed)
-      : [];
-
-  const blendMode = "blendMode" in node ? (node as BlendMixin).blendMode ?? "NORMAL" : "NORMAL";
-  const opacity = "opacity" in node ? (node as MinimalBlendMixin).opacity ?? 1 : 1;
-
+function extractConstraints(node: SceneNode): IRConstraints {
+  const constraints = prop<{ horizontal: string; vertical: string }>(node, "constraints");
   return {
-    fills,
-    strokes,
-    strokeWeight,
-    strokeAlign,
-    cornerRadius,
-    cornerRadii,
-    effects,
-    blendMode,
-    opacity,
+    horizontal: mapConstraint(constraints?.horizontal),
+    vertical: mapConstraint(constraints?.vertical),
   };
 }
 
 // ---------------------------------------------------------------------------
-// Text extraction
+// Text
 // ---------------------------------------------------------------------------
 
-const FONT_WEIGHT_MAP: Record<string, number> = {
+const FONT_WEIGHT_BY_NAME: Record<string, number> = {
   thin: 100,
   hairline: 100,
   extralight: 200,
@@ -573,681 +493,655 @@ const FONT_WEIGHT_MAP: Record<string, number> = {
   heavy: 900,
 };
 
-function mapFontWeightFromStyleName(styleName: string): { weight: number; fontStyle: IRFontStyle } {
-  const isItalic = /italic|oblique/i.test(styleName);
-  // Strip italic/oblique tokens and whitespace to isolate the weight token(s).
-  const cleaned = styleName
-    .replace(/italic/gi, "")
-    .replace(/oblique/gi, "")
-    .trim();
+/** Derives a numeric CSS-style weight from a font style name such as "Semi Bold Italic". */
+export function fontWeightFromStyleName(styleName: string): number {
+  const normalized = styleName
+    .replace(/italic|oblique/gi, "")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  if (normalized.length === 0) return 400;
+  if (FONT_WEIGHT_BY_NAME[normalized] !== undefined) return FONT_WEIGHT_BY_NAME[normalized];
 
-  const normalized = cleaned.toLowerCase().replace(/[\s-]+/g, "");
-
-  if (normalized.length === 0) {
-    return { weight: 400, fontStyle: isItalic ? "italic" : "normal" };
+  // Longest token first so "extrabold" is not mistaken for "bold".
+  const tokens = Object.keys(FONT_WEIGHT_BY_NAME).sort((a, b) => b.length - a.length);
+  for (const token of tokens) {
+    if (normalized.includes(token)) return FONT_WEIGHT_BY_NAME[token];
   }
 
-  if (FONT_WEIGHT_MAP[normalized] !== undefined) {
-    return { weight: FONT_WEIGHT_MAP[normalized], fontStyle: isItalic ? "italic" : "normal" };
-  }
-
-  // Try to match known tokens as substrings (e.g. "SemiBold Condensed").
-  for (const key of Object.keys(FONT_WEIGHT_MAP)) {
-    if (normalized.includes(key)) {
-      return { weight: FONT_WEIGHT_MAP[key], fontStyle: isItalic ? "italic" : "normal" };
-    }
-  }
-
-  // Numeric style names, e.g. "700".
   const numeric = Number.parseInt(normalized, 10);
-  if (!Number.isNaN(numeric) && numeric >= 100 && numeric <= 900) {
-    return { weight: numeric, fontStyle: isItalic ? "italic" : "normal" };
-  }
-
-  logWarn(`Unrecognized font style name "${styleName}"; defaulting to weight 400`);
-  return { weight: 400, fontStyle: isItalic ? "italic" : "normal" };
+  if (numeric >= 100 && numeric <= 900) return numeric;
+  return 400;
 }
 
-function mapTextAutoResize(mode: TextNode["textAutoResize"]): IRTextAutoResize {
+function mapLineHeight(lineHeight: unknown): IRLineHeight {
+  const lh = lineHeight as { unit?: string; value?: number } | undefined;
+  if (lh && lh.unit === "PIXELS") return { unit: "PIXELS", value: num(lh.value) };
+  if (lh && lh.unit === "PERCENT") return { unit: "PERCENT", value: num(lh.value, 100) };
+  return { unit: "AUTO" };
+}
+
+function mapLetterSpacing(letterSpacing: unknown): IRLetterSpacing {
+  const ls = letterSpacing as { unit?: string; value?: number } | undefined;
+  return { unit: ls && ls.unit === "PERCENT" ? "PERCENT" : "PIXELS", value: num(ls?.value) };
+}
+
+function mapTextAutoResize(mode: unknown): IRTextAutoResize {
   switch (mode) {
     case "WIDTH_AND_HEIGHT":
-      return "WIDTH_AND_HEIGHT";
     case "HEIGHT":
-      return "HEIGHT";
     case "TRUNCATE":
-      return "TRUNCATE";
+      return mode;
     default:
       return "NONE";
   }
 }
 
-function mapTextCase(value: TextCase | typeof figma.mixed): IRTextCase {
-  if (isMixed(value)) return "ORIGINAL";
+function mapTextCase(value: unknown): IRTextCase {
   switch (value) {
     case "UPPER":
-      return "UPPER";
     case "LOWER":
-      return "LOWER";
     case "TITLE":
-      return "TITLE";
-    case "SMALL_CAPS":
-      return "SMALL_CAPS";
-    case "SMALL_CAPS_FORCED":
-      return "SMALL_CAPS_FORCED";
+      return value;
     default:
+      // ORIGINAL, plus SMALL_CAPS variants the IR does not model.
       return "ORIGINAL";
   }
 }
 
-function mapTextDecoration(value: TextDecoration | typeof figma.mixed): IRTextDecoration {
-  if (isMixed(value)) return "NONE";
-  switch (value) {
-    case "UNDERLINE":
-      return "UNDERLINE";
-    case "STRIKETHROUGH":
-      return "STRIKETHROUGH";
-    default:
-      return "NONE";
-  }
+function mapTextDecoration(value: unknown): IRTextDecoration {
+  return value === "UNDERLINE" || value === "STRIKETHROUGH" ? value : "NONE";
 }
 
-async function extractText(node: TextNode): Promise<IRText> {
-  let mixedStyles = false;
-  let dominantFont: FontName = { family: "Inter", style: "Regular" };
+function mapTextAlignHorizontal(value: unknown): IRText["textAlignHorizontal"] {
+  return value === "CENTER" || value === "RIGHT" || value === "JUSTIFIED" ? value : "LEFT";
+}
 
-  try {
-    const allFonts = await node.getRangeAllFontNames(0, node.characters.length);
-    if (allFonts.length > 0) {
-      dominantFont = allFonts[0];
-      if (allFonts.length > 1) {
-        mixedStyles = true;
-        logWarn(
-          `Text node ${node.id} ("${node.name}") has mixed fonts; using dominant font ${dominantFont.family} ${dominantFont.style}`
-        );
-      }
-    }
-  } catch (err) {
-    logError(`Failed to read font names for text node ${node.id}`, err);
-  }
+function mapTextAlignVertical(value: unknown): IRText["textAlignVertical"] {
+  return value === "CENTER" || value === "BOTTOM" ? value : "TOP";
+}
 
-  const { weight, fontStyle } = mapFontWeightFromStyleName(dominantFont.style);
-
-  let fontSize = 16;
-  if (!isMixed(node.fontSize)) {
-    fontSize = node.fontSize as number;
-  } else {
-    mixedStyles = true;
-    try {
-      const segments = node.getStyledTextSegments(["fontSize"]);
-      if (segments.length > 0) {
-        fontSize = segments[0].fontSize;
-      }
-    } catch (err) {
-      logError(`Failed to resolve mixed fontSize for text node ${node.id}`, err);
-    }
-  }
-
-  let lineHeightPx: number | undefined;
-  let lineHeightPercent: number | undefined;
-  let lineHeightUnit: "PX" | "PERCENT" | "AUTO" = "AUTO";
-
-  const resolveLineHeight = (lh: LineHeight): void => {
-    if (lh.unit === "PIXELS") {
-      lineHeightPx = lh.value;
-      lineHeightUnit = "PX";
-    } else if (lh.unit === "PERCENT") {
-      lineHeightPercent = lh.value;
-      lineHeightUnit = "PERCENT";
-    } else {
-      lineHeightUnit = "AUTO";
-    }
+/**
+ * Extracts a text node. The IR carries one style per text node, so when a
+ * property is mixed across the text, the style of its first character wins.
+ */
+function extractText(node: TextNode, imageHashes: Set<string>): IRText {
+  type Segment = {
+    fontName: FontName;
+    fontSize: number;
+    fontWeight: number;
+    lineHeight: LineHeight;
+    letterSpacing: LetterSpacing;
+    textDecoration: TextDecoration;
+    textCase: TextCase;
+    fills: Paint[];
   };
 
-  if (!isMixed(node.lineHeight)) {
-    resolveLineHeight(node.lineHeight as LineHeight);
-  } else {
-    mixedStyles = true;
+  let first: Partial<Segment> = {};
+  const anyMixed =
+    isMixed(node.fontName) ||
+    isMixed(node.fontSize) ||
+    isMixed(node.lineHeight) ||
+    isMixed(node.letterSpacing) ||
+    isMixed(node.textDecoration) ||
+    isMixed(node.textCase) ||
+    isMixed(node.fills) ||
+    isMixed(prop(node, "fontWeight"));
+  if (anyMixed && node.characters.length > 0) {
     try {
-      const segments = node.getStyledTextSegments(["lineHeight"]);
-      if (segments.length > 0) {
-        resolveLineHeight(segments[0].lineHeight);
-      }
+      const segments = node.getStyledTextSegments(
+        ["fontName", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textDecoration", "textCase", "fills"],
+        0,
+        1
+      ) as unknown as Segment[];
+      first = segments[0] ?? {};
     } catch (err) {
-      logError(`Failed to resolve mixed lineHeight for text node ${node.id}`, err);
+      logError(`Failed to read styled segments for text node ${node.id}`, err);
     }
   }
 
-  let letterSpacing = 0;
-  let letterSpacingUnit: "PX" | "PERCENT" = "PX";
-  if (!isMixed(node.letterSpacing)) {
-    const ls = node.letterSpacing as LetterSpacing;
-    letterSpacing = ls.value;
-    letterSpacingUnit = ls.unit === "PERCENT" ? "PERCENT" : "PX";
-  } else {
-    mixedStyles = true;
-    try {
-      const segments = node.getStyledTextSegments(["letterSpacing"]);
-      if (segments.length > 0) {
-        letterSpacing = segments[0].letterSpacing.value;
-        letterSpacingUnit = segments[0].letterSpacing.unit === "PERCENT" ? "PERCENT" : "PX";
-      }
-    } catch (err) {
-      logError(`Failed to resolve mixed letterSpacing for text node ${node.id}`, err);
-    }
-  }
+  const pick = <T>(direct: unknown, fromSegment: T | undefined, fallback: T): T =>
+    isMixed(direct) || direct === undefined ? fromSegment ?? fallback : (direct as T);
 
-  let textDecoration: IRTextDecoration = "NONE";
-  if (!isMixed(node.textDecoration)) {
-    textDecoration = mapTextDecoration(node.textDecoration);
-  } else {
-    mixedStyles = true;
-    try {
-      const segments = node.getStyledTextSegments(["textDecoration"]);
-      if (segments.length > 0) {
-        textDecoration = mapTextDecoration(segments[0].textDecoration);
-      }
-    } catch (err) {
-      logError(`Failed to resolve mixed textDecoration for text node ${node.id}`, err);
-    }
-  }
-
-  let textCase: IRTextCase = "ORIGINAL";
-  if (!isMixed(node.textCase)) {
-    textCase = mapTextCase(node.textCase);
-  } else {
-    mixedStyles = true;
-    try {
-      const segments = node.getStyledTextSegments(["textCase"]);
-      if (segments.length > 0) {
-        textCase = mapTextCase(segments[0].textCase);
-      }
-    } catch (err) {
-      logError(`Failed to resolve mixed textCase for text node ${node.id}`, err);
-    }
-  }
-
-  const textAlignHorizontal = node.textAlignHorizontal as "LEFT" | "CENTER" | "RIGHT" | "JUSTIFIED";
-  const textAlignVertical = node.textAlignVertical as "TOP" | "CENTER" | "BOTTOM";
+  const fontName = pick<FontName>(node.fontName, first.fontName, { family: "Inter", style: "Regular" });
+  const declaredWeight = pick<number>(prop(node, "fontWeight"), first.fontWeight, 0);
+  const fontWeight =
+    declaredWeight >= 100 && declaredWeight <= 900 ? declaredWeight : fontWeightFromStyleName(fontName.style);
+  const fontSize = num(pick<number>(node.fontSize, first.fontSize, 16), 16);
 
   return {
     characters: node.characters,
-    fontFamily: dominantFont.family,
-    fontWeight: weight,
-    fontStyle,
-    fontSize,
-    lineHeightPx,
-    lineHeightPercent,
-    lineHeightUnit,
-    letterSpacing,
-    letterSpacingUnit,
-    textAlignHorizontal,
-    textAlignVertical,
+    fontFamily: fontName.family,
+    fontWeight,
+    fontStyle: fontName.style,
+    fontSize: fontSize > 0 ? fontSize : 16,
+    lineHeight: mapLineHeight(pick<LineHeight>(node.lineHeight, first.lineHeight, { unit: "AUTO" })),
+    letterSpacing: mapLetterSpacing(
+      pick<LetterSpacing>(node.letterSpacing, first.letterSpacing, { unit: "PIXELS", value: 0 })
+    ),
+    textAlignHorizontal: mapTextAlignHorizontal(node.textAlignHorizontal),
+    textAlignVertical: mapTextAlignVertical(node.textAlignVertical),
     textAutoResize: mapTextAutoResize(node.textAutoResize),
-    textDecoration,
-    textCase,
-    mixedStyles,
+    textDecoration: mapTextDecoration(pick<TextDecoration>(node.textDecoration, first.textDecoration, "NONE")),
+    textCase: mapTextCase(pick<TextCase>(node.textCase, first.textCase, "ORIGINAL")),
+    fills: convertPaints(pick<readonly Paint[]>(node.fills, first.fills, []), imageHashes),
   };
 }
 
 // ---------------------------------------------------------------------------
-// Vector extraction
+// Vector
 // ---------------------------------------------------------------------------
 
-function mapWindingRule(rule: VectorPath["windingRule"]): "NONZERO" | "EVENODD" {
-  return rule === "EVENODD" ? "EVENODD" : "NONZERO";
+function convertGeometry(node: SceneNode, key: "fillGeometry" | "strokeGeometry"): IRVectorPath[] {
+  try {
+    const paths = prop<ReadonlyArray<{ data: string; windingRule: string }>>(node, key);
+    if (!paths) return [];
+    return paths.map((path) => ({
+      windingRule: path.windingRule === "EVENODD" ? "EVENODD" : "NONZERO",
+      data: path.data,
+    }));
+  } catch (err) {
+    logError(`Failed to read ${key} for node ${node.id}`, err);
+    return [];
+  }
 }
 
-function extractVector(node: VectorNode): IRVector {
-  const fillGeometry: IRVectorGeometry[] = [];
-  const strokeGeometry: IRVectorGeometry[] = [];
-
-  try {
-    if (node.fillGeometry) {
-      for (const path of node.fillGeometry) {
-        fillGeometry.push({ path: path.data, windingRule: mapWindingRule(path.windingRule) });
-      }
-    }
-  } catch (err) {
-    logError(`Failed to read fillGeometry for vector node ${node.id}`, err);
-  }
-
-  try {
-    if (node.strokeGeometry) {
-      for (const path of node.strokeGeometry) {
-        strokeGeometry.push({ path: path.data, windingRule: mapWindingRule(path.windingRule) });
-      }
-    }
-  } catch (err) {
-    logError(`Failed to read strokeGeometry for vector node ${node.id}`, err);
-  }
-
-  const svgPath = fillGeometry.map((g) => g.path).join(" ");
-
-  return { svgPath, fillGeometry, strokeGeometry };
-}
-
-/** Builds a synthetic IRVector for primitive shapes (RECTANGLE/ELLIPSE/LINE) that expose fillGeometry too. */
-function extractVectorFromGeometryNode(
-  node: RectangleNode | EllipseNode | LineNode | PolygonNode | StarNode
-): IRVector {
-  const fillGeometry: IRVectorGeometry[] = [];
-  const strokeGeometry: IRVectorGeometry[] = [];
-
-  try {
-    const fg = (node as unknown as { fillGeometry?: readonly VectorPath[] }).fillGeometry;
-    if (fg) {
-      for (const path of fg) {
-        fillGeometry.push({ path: path.data, windingRule: mapWindingRule(path.windingRule) });
-      }
-    }
-  } catch (err) {
-    logError(`Failed to read fillGeometry for node ${node.id}`, err);
-  }
-
-  try {
-    const sg = (node as unknown as { strokeGeometry?: readonly VectorPath[] }).strokeGeometry;
-    if (sg) {
-      for (const path of sg) {
-        strokeGeometry.push({ path: path.data, windingRule: mapWindingRule(path.windingRule) });
-      }
-    }
-  } catch (err) {
-    logError(`Failed to read strokeGeometry for node ${node.id}`, err);
-  }
-
-  const svgPath = fillGeometry.map((g) => g.path).join(" ");
-  return { svgPath, fillGeometry, strokeGeometry };
+function extractVector(node: SceneNode): IRVector {
+  const fillGeometry = convertGeometry(node, "fillGeometry");
+  const strokeGeometry = convertGeometry(node, "strokeGeometry");
+  const outline = fillGeometry.length > 0 ? fillGeometry : strokeGeometry;
+  return {
+    svgPath: outline.map((path) => path.data).join(" "),
+    fillGeometry,
+    strokeGeometry,
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Node type mapping
+// Nodes
 // ---------------------------------------------------------------------------
 
-function mapNodeType(type: SceneNode["type"]): IRNodeType | null {
-  switch (type) {
+const VECTOR_LIKE: ReadonlySet<string> = new Set([
+  "VECTOR",
+  "LINE",
+  "ELLIPSE",
+  "POLYGON",
+  "STAR",
+  "BOOLEAN_OPERATION",
+]);
+
+function mapNodeType(node: SceneNode, hasImageFill: boolean): IRNodeType | null {
+  switch (node.type) {
     case "FRAME":
+    case "COMPONENT_SET":
+    case "SECTION":
       return "FRAME";
     case "GROUP":
       return "GROUP";
     case "TEXT":
       return "TEXT";
     case "RECTANGLE":
-      return "RECTANGLE";
-    case "VECTOR":
-    case "LINE":
-    case "ELLIPSE":
-    case "POLYGON":
-    case "STAR":
-      return type === "LINE" ? "LINE" : type === "ELLIPSE" ? "ELLIPSE" : "VECTOR";
+      return hasImageFill ? "IMAGE" : "RECTANGLE";
     case "COMPONENT":
       return "COMPONENT";
-    case "COMPONENT_SET":
-      return "COMPONENT_SET";
     case "INSTANCE":
       return "INSTANCE";
-    case "BOOLEAN_OPERATION":
-      return "BOOLEAN_OPERATION";
     default:
-      return null;
+      return VECTOR_LIKE.has(node.type) ? "VECTOR" : null;
   }
 }
 
-/** Node types this extractor knows how to convert. Everything else is skipped gracefully. */
-const SUPPORTED_TYPES = new Set<SceneNode["type"]>([
-  "FRAME",
-  "GROUP",
-  "TEXT",
-  "RECTANGLE",
-  "VECTOR",
-  "LINE",
-  "ELLIPSE",
-  "POLYGON",
-  "STAR",
-  "COMPONENT",
-  "COMPONENT_SET",
-  "INSTANCE",
-  "BOOLEAN_OPERATION",
-]);
-
-function hasChildren(node: SceneNode): node is SceneNode & ChildrenMixin {
-  return "children" in node;
-}
-
-/** Parses Figma's variant property string ("Size=Large, State=Hover") into a record. */
-function parseVariantProperties(variantProperties: { [property: string]: string } | null): Record<string, string> | undefined {
-  if (!variantProperties) return undefined;
-  const result: Record<string, string> = {};
-  for (const key of Object.keys(variantProperties)) {
-    result[key] = variantProperties[key];
+function findImageRef(style: IRStyle): IRImageRef | undefined {
+  for (const fill of style.fills) {
+    if (fill.type === "IMAGE" && fill.visible !== false) {
+      return { imageHash: fill.imageHash, scaleMode: fill.scaleMode };
+    }
   }
-  return result;
+  return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Node conversion
-// ---------------------------------------------------------------------------
-
-async function convertNode(node: SceneNode): Promise<IRNode | null> {
+function readVariantProperties(node: SceneNode): Record<string, string> | undefined {
   try {
-    if (!SUPPORTED_TYPES.has(node.type)) {
-      logWarn(`Skipping unsupported node type "${node.type}" (id=${node.id}, name="${node.name}")`);
-      return null;
+    // Throws for a component that is not part of a component set.
+    const variants = prop<Record<string, string> | null>(node, "variantProperties");
+    if (!variants) return undefined;
+    const result: Record<string, string> = {};
+    for (const key of Object.keys(variants)) {
+      result[key] = String(variants[key]);
     }
+    return Object.keys(result).length > 0 ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-    const irType = mapNodeType(node.type);
-    if (!irType) {
-      logWarn(`No IR mapping for node type "${node.type}" (id=${node.id}); skipping`);
-      return null;
+async function readComponentKey(node: SceneNode): Promise<string | undefined> {
+  try {
+    if (node.type === "COMPONENT") {
+      return node.key || undefined;
     }
-
-    const layout = extractLayout(node);
-    const style = extractStyle(node);
-
-    let constraints: IRNode["constraints"];
-    if ("constraints" in node) {
-      const c = (node as ConstraintMixin).constraints;
-      constraints = { horizontal: c.horizontal, vertical: c.vertical };
+    if (node.type === "INSTANCE") {
+      const main = await node.getMainComponentAsync();
+      return main && main.key ? main.key : undefined;
     }
-
-    let text: IRText | undefined;
-    let vector: IRVector | undefined;
-    let variantProperties: Record<string, string> | undefined;
-    let mainComponentId: string | undefined;
-
-    switch (node.type) {
-      case "TEXT":
-        text = await extractText(node as TextNode);
-        break;
-      case "VECTOR":
-        vector = extractVector(node as VectorNode);
-        break;
-      case "LINE":
-      case "ELLIPSE":
-      case "POLYGON":
-      case "STAR":
-        vector = extractVectorFromGeometryNode(
-          node as RectangleNode | EllipseNode | LineNode | PolygonNode | StarNode
-        );
-        break;
-      case "COMPONENT_SET": {
-        // COMPONENT_SET nodes don't carry variantProperties themselves; each
-        // child COMPONENT does. We surface the union of property keys here
-        // for convenience, and each child still carries its own values.
-        const set = node as ComponentSetNode;
-        const propDefs = set.componentPropertyDefinitions;
-        if (propDefs) {
-          variantProperties = {};
-          for (const key of Object.keys(propDefs)) {
-            const def = propDefs[key];
-            if (def.type === "VARIANT") {
-              variantProperties[key] = def.defaultValue as string;
-            }
-          }
-        }
-        break;
-      }
-      case "COMPONENT": {
-        const comp = node as ComponentNode;
-        variantProperties = parseVariantProperties(comp.variantProperties);
-        break;
-      }
-      case "INSTANCE": {
-        const inst = node as InstanceNode;
-        try {
-          const mainComponent = await inst.getMainComponentAsync();
-          mainComponentId = mainComponent ? mainComponent.id : undefined;
-        } catch (err) {
-          logError(`Failed to resolve main component for instance ${node.id}`, err);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-
-    let image: IRNode["image"];
-    if ("fills" in node) {
-      const fills = (node as GeometryMixin).fills;
-      if (!isMixed(fills)) {
-        const imagePaint = (fills as Paint[]).find((p) => p.type === "IMAGE" && p.visible !== false) as
-          | ImagePaint
-          | undefined;
-        if (imagePaint && imagePaint.imageHash) {
-          seenImageHashes.add(imagePaint.imageHash);
-          image = { imageHash: imagePaint.imageHash, scaleMode: mapImageScaleMode(imagePaint.scaleMode) };
-        }
-      }
-    }
-
-    const children: IRNode[] = [];
-    if (hasChildren(node)) {
-      for (const child of node.children) {
-        try {
-          const convertedChild = await convertNode(child);
-          if (convertedChild) {
-            children.push(convertedChild);
-          }
-        } catch (err) {
-          logError(`Failed to convert child node ${child.id} ("${child.name}")`, err);
-        }
-      }
-    }
-
-    const irNode: IRNode = {
-      id: node.id,
-      name: node.name,
-      type: irType,
-      visible: node.visible,
-      locked: "locked" in node ? (node as SceneNode).locked : false,
-      layout,
-      style,
-      constraints,
-      text,
-      vector,
-      image,
-      variantProperties,
-      mainComponentId,
-      children,
-    };
-
-    return irNode;
   } catch (err) {
-    logError(`Failed to convert node ${node.id} ("${node.name}")`, err);
+    logError(`Failed to resolve component key for node ${node.id}`, err);
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Pre-rendered pictures (icons, emoji)
+// ---------------------------------------------------------------------------
+
+/** Pictures are rendered at twice the node's size so they stay sharp when scaled up. */
+const RASTER_SCALE = 2;
+
+/**
+ * Emoji and pictographs: characters that game-engine text renderers
+ * typically cannot draw (no colour glyph support, or no glyph at all).
+ * Written as explicit ranges because the bundle targets ES2017, which has no
+ * Unicode property escapes.
+ */
+const EMOJI_PATTERN =
+  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]/u;
+
+/** True if `text` contains an emoji or pictograph. */
+export function containsEmoji(text: string): boolean {
+  return EMOJI_PATTERN.test(text);
+}
+
+/** Node id -> what was last rendered for it, so an unchanged node is not rendered again. */
+const rasterCache = new Map<string, { signature: string; key: string }>();
+let rasterCounter = 0;
+/** Pictures rendered during the extraction in progress, by image key. */
+let pendingRasters = new Map<string, Uint8Array>();
+
+/**
+ * Renders `node` to a transparent PNG and returns the key the picture is
+ * filed under, or null if the node cannot be rendered. The key stands in for
+ * a Figma image hash until the UI thread replaces it with the SHA-256.
+ */
+async function rasterize(node: SceneNode, irNode: IRNode): Promise<string | null> {
+  const width = irNode.layout.width.value;
+  const height = irNode.layout.height.value;
+  if (typeof node.exportAsync !== "function" || width < 1 || height < 1) {
+    return null;
+  }
+  // Everything that changes how the node looks; its position does not.
+  const signature = JSON.stringify([irNode.style, irNode.text, irNode.vector, width, height]);
+  const cached = rasterCache.get(node.id);
+  if (cached && cached.signature === signature) {
+    return cached.key;
+  }
+  try {
+    const bytes = await node.exportAsync({
+      format: "PNG",
+      constraint: { type: "SCALE", value: RASTER_SCALE },
+      // Keep a text node's own box, so the picture lines up with the layout.
+      useAbsoluteBounds: node.type === "TEXT",
+    });
+    rasterCounter += 1;
+    const key = `raster:${node.id}:${rasterCounter}`;
+    rasterCache.set(node.id, { signature, key });
+    pendingRasters.set(key, bytes);
+    return key;
+  } catch (err) {
+    logError(`Failed to render node ${node.id} ("${node.name}") as a picture`, err);
     return null;
   }
 }
 
 // ---------------------------------------------------------------------------
-// Design tokens (best-effort local/team styles)
+// Buttons
+// ---------------------------------------------------------------------------
+
+/** Layer names that say "this is clicked", as whole words: "Cart button", "btn-primary", "Filter chip". */
+const BUTTON_NAME_PATTERN = /(^|[^a-z])(button|btn|cta|chip|pill|toggle|tab)([^a-z]|$)/i;
+
+/** Names that look like a button word but describe something else. */
+const NOT_BUTTON_NAME_PATTERN = /(^|[^a-z])(tab ?bar|tabs|table|toolbar|button ?group|buttons)([^a-z]|$)/i;
+
+function hasVisiblePaint(paints: readonly IRPaint[]): boolean {
+  return paints.some((paint) => paint.visible !== false && (paint.opacity === undefined || paint.opacity > 0));
+}
+
+/**
+ * Whether a converted node looks like a button: a frame, component or
+ * instance holding one short text label (plus, at most, icons), drawn as a
+ * filled or outlined shape of button size. A layer named like a button
+ * ("Cart button", "Filter chip") also counts when it holds a label or an icon.
+ */
+export function isButtonLike(node: IRNode): boolean {
+  if (node.type !== "FRAME" && node.type !== "COMPONENT" && node.type !== "INSTANCE") {
+    return false;
+  }
+  if (NOT_BUTTON_NAME_PATTERN.test(node.name)) {
+    return false;
+  }
+
+  const visible = node.children.filter((child) => child.visible);
+  const labels = visible.filter((child) => child.type === "TEXT");
+  const icons = visible.filter((child) => child.type === "VECTOR" || child.type === "IMAGE" || (child.type !== "TEXT" && child.children.length === 0));
+  const onlyLabelAndIcons = labels.length + icons.length === visible.length && icons.length <= 2;
+  if (!onlyLabelAndIcons || labels.length > 1 || (labels.length === 0 && icons.length === 0)) {
+    return false;
+  }
+
+  if (BUTTON_NAME_PATTERN.test(node.name)) {
+    return true;
+  }
+
+  const label = labels[0];
+  const shortLabel = label !== undefined && label.text !== undefined && label.text.characters.trim().length > 0 && label.text.characters.length <= 40;
+  const width = node.layout.width.value;
+  const height = node.layout.height.value;
+  const buttonSized = height >= 16 && height <= 96 && width >= height * 0.75 && width <= 480;
+  const drawn = hasVisiblePaint(node.style.fills) || (node.style.strokeWeight > 0 && hasVisiblePaint(node.style.strokes));
+  return shortLabel && buttonSized && drawn;
+}
+
+// ---------------------------------------------------------------------------
+// Click actions and interaction states
+// ---------------------------------------------------------------------------
+
+/** Name of a node by id, or undefined if it cannot be found. */
+async function nodeName(id: string): Promise<string | undefined> {
+  try {
+    const found = typeof figma.getNodeByIdAsync === "function" ? await figma.getNodeByIdAsync(id) : null;
+    return found ? found.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The layer's logic graph (from the FigmaBridge logic editor) with its
+ * Figma prototype links added, plus the flat list of what a click does.
+ */
+async function readLogic(node: SceneNode): Promise<{ logic: IRLogicGraph | null; interactions: IRInteraction[] }> {
+  let links: IRInteraction[] = [];
+  try {
+    const reactions = "reactions" in node ? (node.reactions as unknown as ReactionLike[]) : [];
+    links = reactionsToInteractions(reactions);
+  } catch (err) {
+    logError(`Failed to read prototype links of node ${node.id}`, err);
+  }
+  let stored: IRLogicGraph | null = null;
+  try {
+    if (typeof node.getPluginData === "function") {
+      stored = parseStoredGraph(node.getPluginData(LOGIC_PLUGIN_DATA_KEY));
+    }
+  } catch (err) {
+    logError(`Failed to read the logic graph of node ${node.id}`, err);
+  }
+  const logic = mergePrototypeLinks(stored, links);
+  if (!logic) return { logic: null, interactions: [] };
+  await nameGraphActions(logic, nodeName);
+  return { logic, interactions: flattenEvent(logic, "CLICKED") };
+}
+
+/**
+ * The surface style of this node's Hover / Pressed / Disabled variants, when
+ * it is a variant (or an instance of one) in a component set that has them.
+ */
+async function readStateStyles(node: SceneNode, imageHashes: Set<string>): Promise<IRStateStyles | undefined> {
+  try {
+    let variant: ComponentNode | null = null;
+    if (node.type === "COMPONENT") {
+      variant = node;
+    } else if (node.type === "INSTANCE") {
+      variant = await node.getMainComponentAsync();
+    }
+    const set = variant && variant.parent && variant.parent.type === "COMPONENT_SET" ? (variant.parent as ComponentSetNode) : null;
+    if (!variant || !set || !variant.variantProperties) return undefined;
+
+    const siblings = set.children.filter((child): child is ComponentNode => child.type === "COMPONENT");
+    const found = findStateVariants(variant.variantProperties, siblings);
+    const styles: IRStateStyles = {};
+    for (const state of Object.keys(found) as StateName[]) {
+      styles[state] = extractStyle(found[state] as SceneNode, imageHashes);
+    }
+    return Object.keys(styles).length > 0 ? styles : undefined;
+  } catch (err) {
+    logError(`Failed to read the variants of node ${node.id}`, err);
+    return undefined;
+  }
+}
+
+async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<IRNode | null> {
+  const style = extractStyle(node, imageHashes);
+  const image = findImageRef(style);
+  const type = mapNodeType(node, image !== undefined);
+  if (!type) {
+    logWarn(`Skipping unsupported node type "${node.type}" (id=${node.id}, name="${node.name}")`);
+    return null;
+  }
+
+  const children: IRNode[] = [];
+  // A boolean operation is exported as its resulting outline, not its operands.
+  if ("children" in node && node.type !== "BOOLEAN_OPERATION") {
+    for (const child of node.children) {
+      try {
+        const converted = await convertNode(child, imageHashes);
+        if (converted) children.push(converted);
+      } catch (err) {
+        logError(`Failed to convert node ${child.id} ("${child.name}")`, err);
+      }
+    }
+  }
+
+  const irNode: IRNode = {
+    id: node.id,
+    name: node.name,
+    type,
+    visible: node.visible !== false,
+    locked: node.locked === true,
+    opacity: style.opacity,
+    children,
+    layout: extractLayout(node),
+    style,
+    constraints: extractConstraints(node),
+  };
+
+  if (node.type === "TEXT") {
+    irNode.text = extractText(node, imageHashes);
+  }
+  if (type === "VECTOR") {
+    irNode.vector = extractVector(node);
+  }
+  if (image) {
+    irNode.image = image;
+  } else if (type === "VECTOR" || (irNode.text && containsEmoji(irNode.text.characters))) {
+    // Shapes and colour emoji are beyond what most engine UI toolkits can
+    // draw, so they also travel as a picture rendered by Figma.
+    const key = await rasterize(node, irNode);
+    if (key) {
+      irNode.image = { imageHash: key, scaleMode: "STRETCH" };
+    }
+  }
+  const { logic, interactions } = await readLogic(node);
+  if (interactions.length > 0) {
+    irNode.interactions = interactions;
+  }
+  if (logic) {
+    irNode.logic = logic;
+  }
+  const stateStyles = await readStateStyles(node, imageHashes);
+  if (stateStyles) {
+    irNode.stateStyles = stateStyles;
+  }
+  // Anything with logic or hover/pressed variants is clickable.
+  if (logic || (stateStyles && (stateStyles.hovered || stateStyles.pressed)) || isButtonLike(irNode)) {
+    irNode.role = "BUTTON";
+  }
+  if ("clipsContent" in node && node.clipsContent === true && children.length > 0) {
+    irNode.clipsContent = true;
+  }
+  const componentKey = await readComponentKey(node);
+  if (componentKey) {
+    irNode.componentKey = componentKey;
+  }
+  if (node.type === "COMPONENT" || node.type === "INSTANCE") {
+    const variantProperties = readVariantProperties(node);
+    if (variantProperties) irNode.variantProperties = variantProperties;
+  }
+  return irNode;
+}
+
+// ---------------------------------------------------------------------------
+// Design tokens (local styles)
 // ---------------------------------------------------------------------------
 
 async function extractDesignTokens(): Promise<IRDesignTokens> {
-  const colors: Record<string, IRColor> = {};
-  const textStyles: IRDesignTokens["textStyles"] = {};
-  const effectStyles: IRDesignTokens["effectStyles"] = {};
+  const tokens: IRDesignTokens = { colors: {}, typography: {}, spacing: {}, radii: {} };
 
   try {
-    const paintStyles = await figma.getLocalPaintStylesAsync();
-    for (const style of paintStyles) {
-      try {
-        const solid = style.paints.find((p) => p.type === "SOLID") as SolidPaint | undefined;
-        if (solid) {
-          colors[style.name] = rgbToIRColor(solid.color, solid.opacity ?? 1);
-        }
-      } catch (err) {
-        logError(`Failed to convert paint style "${style.name}"`, err);
+    for (const style of await figma.getLocalPaintStylesAsync()) {
+      const solid = style.paints.find((paint) => paint.type === "SOLID") as SolidPaint | undefined;
+      if (solid) {
+        tokens.colors[style.name] = toColor(solid.color, solid.opacity);
       }
     }
   } catch (err) {
-    logError("Failed to enumerate local paint styles", err);
+    logError("Failed to read local paint styles", err);
   }
 
   try {
-    const textStylesList = await figma.getLocalTextStylesAsync();
-    for (const style of textStylesList) {
-      try {
-        const { weight, fontStyle } = mapFontWeightFromStyleName(style.fontName.style);
-        textStyles[style.name] = {
-          fontFamily: style.fontName.family,
-          fontWeight: weight,
-          fontStyle,
-          fontSize: style.fontSize,
-        };
-      } catch (err) {
-        logError(`Failed to convert text style "${style.name}"`, err);
-      }
+    for (const style of await figma.getLocalTextStylesAsync()) {
+      const fontSize = num(style.fontSize, 16);
+      const token: IRTextStyleToken = {
+        fontFamily: style.fontName.family,
+        fontWeight: fontWeightFromStyleName(style.fontName.style),
+        fontStyle: style.fontName.style,
+        fontSize: fontSize > 0 ? fontSize : 16,
+        lineHeight: mapLineHeight(style.lineHeight),
+        letterSpacing: mapLetterSpacing(style.letterSpacing),
+        textCase: mapTextCase(style.textCase),
+        textDecoration: mapTextDecoration(style.textDecoration),
+      };
+      tokens.typography[style.name] = token;
     }
   } catch (err) {
-    logError("Failed to enumerate local text styles", err);
+    logError("Failed to read local text styles", err);
   }
 
-  try {
-    const effectStylesList = await figma.getLocalEffectStylesAsync();
-    for (const style of effectStylesList) {
-      try {
-        effectStyles[style.name] = convertEffects(style.effects);
-      } catch (err) {
-        logError(`Failed to convert effect style "${style.name}"`, err);
-      }
-    }
-  } catch (err) {
-    logError("Failed to enumerate local effect styles", err);
-  }
-
-  return { colors, textStyles, effectStyles };
+  return tokens;
 }
 
 // ---------------------------------------------------------------------------
-// Asset collection
+// Document
 // ---------------------------------------------------------------------------
 
-function collectAssets(): IRAsset[] {
-  const assets: IRAsset[] = [];
-  for (const hash of seenImageHashes) {
-    assets.push({ imageHash: hash, type: "PNG" });
-  }
-  return assets;
-}
-
-// ---------------------------------------------------------------------------
-// Document extraction entry point
-// ---------------------------------------------------------------------------
-
-function resolveRootSceneNodes(root: BaseNode): SceneNode[] {
-  if (root.type === "PAGE") {
-    return [...(root as PageNode).children];
-  }
-  if (root.type === "DOCUMENT") {
-    const doc = root as DocumentNode;
-    const current = figma.currentPage;
-    return [...current.children];
-  }
-  if ("children" in root || (root as SceneNode).visible !== undefined) {
-    return [root as SceneNode];
-  }
-  return [];
-}
-
-async function buildSyntheticRoot(root: BaseNode, children: IRNode[]): Promise<IRNode> {
-  const layout: IRLayout = {
-    mode: "NONE",
-    primaryAxisAlign: "START",
-    counterAxisAlign: "STRETCH",
-    primaryAxisSizing: "HUG_CONTENT",
-    counterAxisSizing: "HUG_CONTENT",
-    paddingLeft: 0,
-    paddingRight: 0,
-    paddingTop: 0,
-    paddingBottom: 0,
-    itemSpacing: 0,
-    counterAxisSpacing: 0,
-    wrap: false,
-    inferred: false,
-    width: { unit: "AUTO" },
-    height: { unit: "AUTO" },
-    x: 0,
-    y: 0,
-  };
-  const style: IRStyle = {
+function emptyStyle(): IRStyle {
+  return {
     fills: [],
     strokes: [],
     strokeWeight: 0,
     strokeAlign: "INSIDE",
+    cornerRadius: 0,
     effects: [],
     blendMode: "NORMAL",
     opacity: 1,
   };
+}
+
+/**
+ * Wraps a page's top-level nodes in one root frame sized to their bounding
+ * box, shifting them so the box's top-left corner is the origin.
+ */
+function buildPageRoot(page: BaseNode, children: IRNode[]): IRNode {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const child of children) {
+    const position = child.layout.position ?? { x: 0, y: 0 };
+    minX = Math.min(minX, position.x);
+    minY = Math.min(minY, position.y);
+    maxX = Math.max(maxX, position.x + child.layout.width.value);
+    maxY = Math.max(maxY, position.y + child.layout.height.value);
+  }
+  if (children.length === 0) {
+    minX = minY = maxX = maxY = 0;
+  }
+  for (const child of children) {
+    const position = child.layout.position ?? { x: 0, y: 0 };
+    child.layout.position = { x: position.x - minX, y: position.y - minY };
+  }
 
   return {
-    id: root.id,
-    name: root.name,
-    type: root.type === "PAGE" ? "PAGE" : "DOCUMENT",
+    id: page.id,
+    name: page.name,
+    type: "FRAME",
     visible: true,
     locked: false,
-    layout,
-    style,
+    opacity: 1,
     children,
+    layout: {
+      mode: "NONE",
+      primaryAxisAlign: "START",
+      counterAxisAlign: "START",
+      primaryAxisSizing: "FIXED",
+      counterAxisSizing: "FIXED",
+      width: { mode: "FIXED", value: maxX - minX },
+      height: { mode: "FIXED", value: maxY - minY },
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      itemSpacing: 0,
+      layoutWrap: "NO_WRAP",
+    },
+    style: emptyStyle(),
+    constraints: { horizontal: "MIN", vertical: "MIN" },
   };
 }
 
 /**
- * Extracts a full IRDocument from the given root node (a PageNode,
- * DocumentNode, or a single SceneNode subtree such as the current selection).
+ * Extracts an IR document rooted at `root`: a single scene node (typically
+ * the selected frame), or a page, whose top-level nodes are wrapped in a
+ * synthetic root frame.
  */
-export async function extractDocument(root: BaseNode): Promise<IRDocument> {
-  resetCollectors();
+export async function extractDocument(root: BaseNode): Promise<ExtractionResult> {
+  const imageHashes = new Set<string>();
+  pendingRasters = new Map();
+  let irRoot: IRNode | null = null;
 
-  const rootChildren = resolveRootSceneNodes(root);
-  const convertedChildren: IRNode[] = [];
-
-  for (const child of rootChildren) {
-    try {
-      const converted = await convertNode(child);
-      if (converted) {
-        convertedChildren.push(converted);
-      }
-    } catch (err) {
-      logError(`Failed to convert top-level node ${child.id} ("${child.name}")`, err);
+  if (root.type !== "PAGE" && root.type !== "DOCUMENT") {
+    irRoot = await convertNode(root as SceneNode, imageHashes);
+    if (irRoot) {
+      // The document root sits at the origin wherever it is on the canvas.
+      delete irRoot.layout.position;
     }
   }
 
-  let irRoot: IRNode;
-  if (root.type !== "PAGE" && root.type !== "DOCUMENT" && convertedChildren.length === 1) {
-    // Extracting a single selected node: use it directly as the root.
-    irRoot = convertedChildren[0];
-  } else {
-    irRoot = await buildSyntheticRoot(root, convertedChildren);
+  if (!irRoot) {
+    const page = root.type === "PAGE" ? (root as PageNode) : figma.currentPage;
+    // Under documentAccess "dynamic-page", a page's children are only
+    // available once the page has been loaded.
+    if (typeof page.loadAsync === "function") {
+      await page.loadAsync();
+    }
+    const children: IRNode[] = [];
+    for (const child of page.children) {
+      try {
+        const converted = await convertNode(child, imageHashes);
+        if (converted) children.push(converted);
+      } catch (err) {
+        logError(`Failed to convert top-level node ${child.id} ("${child.name}")`, err);
+      }
+    }
+    irRoot = buildPageRoot(page, children);
   }
-
-  let designTokens: IRDesignTokens;
-  try {
-    designTokens = await extractDesignTokens();
-  } catch (err) {
-    logError("Failed to extract design tokens; using empty token set", err);
-    designTokens = { colors: {}, textStyles: {}, effectStyles: {} };
-  }
-
-  const assets = collectAssets();
 
   const document: IRDocument = {
-    id: root.id,
-    name: root.name,
-    version: "1.0.0",
+    schemaVersion: "1.0.0",
+    documentId: irRoot.id,
+    name: irRoot.name,
+    lastModified: Date.now(),
     root: irRoot,
-    assets,
-    designTokens,
-    extractedAt: new Date().toISOString(),
+    tokens: await extractDesignTokens(),
+    assets: [],
   };
 
-  return document;
+  const rasters = pendingRasters;
+  pendingRasters = new Map();
+  return { document, imageHashes: Array.from(imageHashes), rasters };
 }
-
-// Exported for targeted unit testing / reuse from main.ts.
-export {
-  convertNode,
-  extractLayout,
-  extractStyle,
-  extractText,
-  extractVector,
-  collectAssets,
-};

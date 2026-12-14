@@ -4,11 +4,27 @@
   "api": "1.0.0",
   "main": "dist/main.js",
   "ui": "dist/ui.html",
-  "editorType": ["figma", "dev"],
-  "capabilities": [],
-  "enableProposedApi": false,
-  "permissions": [],
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
   "networkAccess": {
-    "allowedDomains": ["ws://localhost:4300", "http://localhost:4300"]
-  }
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["http://localhost:4300", "ws://localhost:4300"]
+  },
+  "menu": [
+    { "name": "Open FigmaBridge", "command": "open" },
+    { "separator": true },
+    { "name": "Anchor selected panel", "command": "anchor-selection" },
+    {
+      "name": "Anchor panel by name…",
+      "command": "anchor-by-name",
+      "parameters": [
+        {
+          "name": "Panel",
+          "key": "panel",
+          "description": "The frame to keep in sync, whatever is selected"
+        }
+      ]
+    },
+    { "name": "Clear anchor", "command": "clear-anchor" }
+  ]
 }

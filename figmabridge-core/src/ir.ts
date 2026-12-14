@@ -53,6 +53,12 @@ export interface IRPadding {
   left: number;
 }
 
+/** A 2D offset in pixels. */
+export interface IRPosition {
+  x: number;
+  y: number;
+}
+
 export interface IRLayout {
   mode: IRLayoutMode;
   primaryAxisAlign: IRPrimaryAxisAlign;
@@ -66,6 +72,12 @@ export interface IRLayout {
   /** Spacing between wrapped lines on the counter axis. Only relevant when layoutWrap is "WRAP". */
   counterAxisSpacing?: number;
   layoutWrap: IRLayoutWrap;
+  /**
+   * Offset of the node's top-left corner from its parent's top-left corner,
+   * in pixels. Receivers use it to place children of a parent whose layout
+   * mode is "NONE"; it is ignored inside auto-layout parents.
+   */
+  position?: IRPosition;
 }
 
 // ---------------------------------------------------------------------------
@@ -328,7 +340,7 @@ export interface IRImageRef {
 // Assets
 // ---------------------------------------------------------------------------
 
-export type IRAssetType = "PNG" | "SVG" | "WEBP" | "KTX2" | "FONT";
+export type IRAssetType = "PNG" | "JPEG" | "SVG" | "WEBP" | "KTX2" | "FONT";
 
 export interface IRAsset {
   /** Lowercase hex-encoded SHA-256 digest of the asset's binary content. */
@@ -366,6 +378,116 @@ export type IRNodeType =
   | "COMPONENT"
   | "INSTANCE";
 
+/**
+ * What a node is for, when it is more than its looks. "BUTTON": something
+ * the user clicks or taps (a button, chip, tab or pill). Receivers can map
+ * it to their own button widget; others draw it like any other frame.
+ */
+export type IRNodeRole = "BUTTON";
+
+/**
+ * What a click does.
+ *
+ * From prototype links or from the plugin's action editor:
+ * - NAVIGATE, OVERLAY: go to another top-level frame (destinationId).
+ * - BACK, CLOSE_OVERLAY: return to the previous frame.
+ * - OPEN_URL: open `url`.
+ *
+ * From the plugin's action editor only (game actions):
+ * - EVENT: run the engine-side event called `eventName` (a Blueprint
+ *   custom event in Unreal).
+ * - SET_VISIBILITY: show, hide or toggle the layer `targetId`.
+ * - OPEN_LEVEL: load the level `levelName`.
+ * - QUIT: quit the game.
+ */
+export type IRInteractionAction =
+  | "NAVIGATE"
+  | "OVERLAY"
+  | "BACK"
+  | "CLOSE_OVERLAY"
+  | "OPEN_URL"
+  | "EVENT"
+  | "SET_VISIBILITY"
+  | "OPEN_LEVEL"
+  | "QUIT";
+
+export type IRVisibilityChange = "SHOW" | "HIDE" | "TOGGLE";
+
+/** Something that happens when a node is clicked. Runs in list order. */
+export interface IRInteraction {
+  trigger: "ON_CLICK";
+  action: IRInteractionAction;
+  /** Node id of the destination frame, for NAVIGATE and OVERLAY. */
+  destinationId?: string;
+  /** Name of the destination frame, for display. */
+  destinationName?: string;
+  /** For OPEN_URL. */
+  url?: string;
+  /** For EVENT: a name made of letters, digits and underscores, starting with a letter. */
+  eventName?: string;
+  /** Node id of the layer to change, for SET_VISIBILITY. */
+  targetId?: string;
+  /** Name of that layer, for display. */
+  targetName?: string;
+  /** For SET_VISIBILITY. */
+  visibility?: IRVisibilityChange;
+  /** For OPEN_LEVEL. */
+  levelName?: string;
+}
+
+/** Events a logic graph can start from. */
+export type IRLogicEvent = "CLICKED" | "PRESSED" | "RELEASED" | "HOVERED" | "UNHOVERED";
+
+/**
+ * One node of a logic graph. Exactly one of `event`, `action`, `delay`,
+ * `sequence` and `print` is set:
+ * - event: where execution starts. Output pin "then".
+ * - action: does something (see IRInteraction; its `trigger` is ignored).
+ *   Input pin "exec", output pin "then".
+ * - delay: waits this many seconds. Input "exec", output "then".
+ * - sequence: runs its outputs in order. Input "exec", outputs "then_0" to
+ *   "then_<sequence - 1>".
+ * - print: shows this text on screen, for debugging. Input "exec", output "then".
+ */
+export interface IRLogicNode {
+  id: string;
+  /** Position in the editor, in graph units. */
+  x: number;
+  y: number;
+  event?: IRLogicEvent;
+  action?: IRInteraction;
+  delay?: number;
+  sequence?: number;
+  print?: string;
+}
+
+/** An execution wire from an output pin of one node to the input of another. */
+export interface IRLogicLink {
+  from: string;
+  fromPin: string;
+  to: string;
+}
+
+/**
+ * What happens when the user interacts with a node, drawn as a graph of
+ * events, actions and flow control (like an Unreal Blueprint event graph).
+ */
+export interface IRLogicGraph {
+  nodes: IRLogicNode[];
+  links: IRLogicLink[];
+}
+
+/**
+ * How a node looks in its other interaction states, taken from the matching
+ * variants of its component ("State=Hover", "State=Pressed", ...). Only the
+ * node's own surface is carried, not its children.
+ */
+export interface IRStateStyles {
+  hovered?: IRStyle;
+  pressed?: IRStyle;
+  disabled?: IRStyle;
+}
+
 export interface IRNode {
   id: string;
   name: string;
@@ -380,12 +502,35 @@ export interface IRNode {
   text?: IRText;
   /** Present when type === "VECTOR". */
   vector?: IRVector;
-  /** Present when type === "IMAGE". */
+  /**
+   * Present when type === "IMAGE". May also be present on a "VECTOR" node,
+   * or on a "TEXT" node containing emoji: there it is a transparent picture
+   * of the node as the design tool renders it, for receivers that cannot
+   * draw the shape or the glyphs themselves. Receivers that can should
+   * ignore it on those nodes.
+   */
   image?: IRImageRef;
   /** Present when type === "COMPONENT" or "INSTANCE"; identifies the source component. */
   componentKey?: string;
   /** Present when type === "INSTANCE"; the resolved variant property map. */
   variantProperties?: Record<string, string>;
+  /** Present when the node was recognised as interactive; see IRNodeRole. */
+  role?: IRNodeRole;
+  /**
+   * True when the node hides whatever of its children falls outside it,
+   * following its corner radius (Figma's "Clip content"). Absent means false.
+   */
+  clipsContent?: boolean;
+  /**
+   * What a click does, as a flat list in run order: the node's prototype
+   * links, then the "On click" chain of its logic graph. For receivers that
+   * only need simple navigation; absent when there is nothing.
+   */
+  interactions?: IRInteraction[];
+  /** The node's full logic graph, including its prototype links; absent when it has none. */
+  logic?: IRLogicGraph;
+  /** Looks for other interaction states, from the component's variants. */
+  stateStyles?: IRStateStyles;
   constraints: IRConstraints;
 }
 

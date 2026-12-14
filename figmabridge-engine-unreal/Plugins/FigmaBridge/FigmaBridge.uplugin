@@ -1,0 +1,25 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "FigmaBridge",
+	"Description": "Receives Figma designs from the FigmaBridge daemon and builds them as a live UMG widget tree.",
+	"Category": "User Interface",
+	"CreatedBy": "FigmaBridge",
+	"DocsURL": "https://github.com/itsnik-scrpt/FigmaBridge",
+	"CanContainContent": false,
+	"IsBetaVersion": true,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "FigmaBridge",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "FigmaBridgeEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}
