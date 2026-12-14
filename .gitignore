@@ -40,3 +40,6 @@ Thumbs.db
 
 # FigmaBridge daemon cache
 .figmabridge/
+
+# Test coverage
+coverage/
