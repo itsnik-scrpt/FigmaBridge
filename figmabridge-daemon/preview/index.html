@@ -197,7 +197,7 @@
 
   /** The current IR document as plain JSON; PATCH messages are applied to it. */
   var doc = null;
-  /** Bumped per asset hash when an ASSET arrives, to refetch images that 404'd earlier. */
+  /** Bumped per asset hash when an ASSET arrives; an image is only requested once its hash is in here. */
   var assetVersions = Object.create(null);
   var stats = { updates: 0, patchBytes: 0, fullSyncBytes: 0 };
   var options = { fit: true, flash: true };
@@ -369,6 +369,10 @@
       } else if (paint.type === "GRADIENT_RADIAL") {
         layers.push(radialGradient(paint, width, height));
       } else if (paint.type === "IMAGE") {
+        // The document arrives before its images. Until the ASSET for this
+        // hash has been announced the daemon would answer 404, so leave the
+        // layer out; the ASSET handler re-renders once the bytes are there.
+        if (!assetVersions[paint.imageHash]) return;
         var fit = paint.scaleMode === "FIT" ? "center / contain no-repeat"
           : paint.scaleMode === "TILE" ? "0 0 / auto repeat"
           : paint.scaleMode === "STRETCH" ? "center / 100% 100% no-repeat"
