@@ -213,6 +213,10 @@ namespace FigmaBridge.UI
                 element.Insert(insertIndex, built);
                 childElements.Add(built);
             }
+
+            // Gaps are margins on the children, so they depend on each
+            // child's final index and on the parent's current spacing.
+            IRToUIElementsParser.ApplyItemSpacing(childElements, node.layout);
         }
 
         private static VisualElement FindChildById(VisualElement parent, string id)

@@ -191,128 +191,122 @@ namespace FigmaBridge.UI
 
             element.style.flexWrap = layout.layoutWrap == IRLayoutWrap.Wrap ? Wrap.Wrap : Wrap.NoWrap;
 
+            ApplyPosition(element, layout, ctx);
+
+            // Reset the flex-item properties the axis passes may set, so an
+            // element updated in place does not keep a previous sizing mode.
+            element.style.flexGrow = 0;
+            element.style.flexShrink = 0;
+            element.style.flexBasis = StyleKeyword.Auto;
+            element.style.alignSelf = Align.Auto;
+
             ApplyAxisSizing(element, layout, isWidth: true, ctx);
             ApplyAxisSizing(element, layout, isWidth: false, ctx);
         }
 
-        private static void ApplyAxisSizing(VisualElement element, IRLayout layout, bool isWidth, BuildContext ctx)
+        /// <summary>
+        /// Places the element within its parent. Children of a parent without
+        /// auto-layout (mode NONE) are absolutely positioned at
+        /// layout.position; everything else takes part in the flex flow.
+        /// </summary>
+        private static void ApplyPosition(VisualElement element, IRLayout layout, BuildContext ctx)
         {
-            // Determine which sizing mode applies to this axis. In Figma/IR
-            // terms, "primary" axis follows layout.mode; for a NONE layout
-            // mode we treat width as primary (arbitrary but consistent).
-            bool axisIsPrimary = (layout.mode == IRLayoutMode.Horizontal && isWidth) ||
-                                  (layout.mode == IRLayoutMode.Vertical && !isWidth) ||
-                                  (layout.mode == IRLayoutMode.None && isWidth);
+            bool parentIsAutoLayout = ctx.ParentLayoutMode == IRLayoutMode.Horizontal ||
+                                      ctx.ParentLayoutMode == IRLayoutMode.Vertical;
 
-            string sizing = axisIsPrimary ? layout.primaryAxisSizing : layout.counterAxisSizing;
-            IRDimension dim = isWidth ? layout.width : layout.height;
-
-            switch (sizing)
+            if (!parentIsAutoLayout && layout.hasPosition)
             {
-                case IRAxisSizing.Fixed:
-                    {
-                        float px = dim != null ? dim.value : 0f;
-                        if (isWidth)
-                        {
-                            element.style.width = new StyleLength(new Length(px, LengthUnit.Pixel));
-                            element.style.flexGrow = 0;
-                        }
-                        else
-                        {
-                            element.style.height = new StyleLength(new Length(px, LengthUnit.Pixel));
-                            element.style.flexGrow = 0;
-                        }
-                        break;
-                    }
-
-                case IRAxisSizing.FillContainer:
-                    {
-                        if (axisIsPrimary)
-                        {
-                            // Fill along the main axis: grow to consume
-                            // remaining flexible space.
-                            element.style.flexGrow = 1;
-                            if (isWidth)
-                            {
-                                element.style.width = StyleKeyword.Auto;
-                            }
-                            else
-                            {
-                                element.style.height = StyleKeyword.Auto;
-                            }
-                        }
-                        else
-                        {
-                            // Fill along the cross axis: stretch to 100% of
-                            // the parent's size on that axis.
-                            if (isWidth)
-                            {
-                                element.style.width = new StyleLength(new Length(100, LengthUnit.Percent));
-                            }
-                            else
-                            {
-                                element.style.height = new StyleLength(new Length(100, LengthUnit.Percent));
-                            }
-                        }
-                        break;
-                    }
-
-                case IRAxisSizing.HugContent:
-                default:
-                    {
-                        if (isWidth)
-                        {
-                            element.style.width = StyleKeyword.Auto;
-                        }
-                        else
-                        {
-                            element.style.height = StyleKeyword.Auto;
-                        }
-                        element.style.flexGrow = 0;
-                        break;
-                    }
+                element.style.position = Position.Absolute;
+                element.style.left = layout.position.x;
+                element.style.top = layout.position.y;
+            }
+            else
+            {
+                element.style.position = Position.Relative;
+                element.style.left = StyleKeyword.Auto;
+                element.style.top = StyleKeyword.Auto;
             }
         }
 
         /// <summary>
-        /// Applies the "itemSpacing" gap by adding margin to all children
-        /// except the last one along the primary axis. This is a deferred
-        /// pass performed after all children have been built, since it
-        /// needs the full sibling list to know which child is last.
+        /// Sizes one axis from its IRDimension. FILL_CONTAINER is resolved
+        /// against the *parent's* layout direction: along the parent's main
+        /// axis the element grows, across it the element stretches.
         /// </summary>
-        private static void ApplyItemSpacing(List<VisualElement> children, IRLayout layout)
+        private static void ApplyAxisSizing(VisualElement element, IRLayout layout, bool isWidth, BuildContext ctx)
         {
-            if (layout == null || children.Count == 0 || layout.itemSpacing == 0f)
+            IRDimension dim = isWidth ? layout.width : layout.height;
+            string mode = dim != null ? dim.mode : IRDimensionMode.Fixed;
+            float px = dim != null ? dim.value : 0f;
+
+            bool parentIsAutoLayout = ctx.ParentLayoutMode == IRLayoutMode.Horizontal ||
+                                      ctx.ParentLayoutMode == IRLayoutMode.Vertical;
+            bool alongParentMainAxis = (ctx.ParentLayoutMode == IRLayoutMode.Horizontal && isWidth) ||
+                                       (ctx.ParentLayoutMode == IRLayoutMode.Vertical && !isWidth);
+
+            StyleLength size;
+            if (mode == IRDimensionMode.FillContainer && parentIsAutoLayout)
+            {
+                size = StyleKeyword.Auto;
+                if (alongParentMainAxis)
+                {
+                    element.style.flexGrow = 1;
+                    element.style.flexShrink = 1;
+                    element.style.flexBasis = 0;
+                }
+                else
+                {
+                    element.style.alignSelf = Align.Stretch;
+                }
+            }
+            else if (mode == IRDimensionMode.HugContent)
+            {
+                size = StyleKeyword.Auto;
+            }
+            else
+            {
+                // FIXED, or FILL_CONTAINER with no auto-layout parent to fill:
+                // use the measured size from the design.
+                size = new StyleLength(new Length(px, LengthUnit.Pixel));
+            }
+
+            if (isWidth)
+            {
+                element.style.width = size;
+            }
+            else
+            {
+                element.style.height = size;
+            }
+        }
+
+        /// <summary>
+        /// Applies the "itemSpacing" gap as margins on every child except the
+        /// last along the primary axis (plus counterAxisSpacing between
+        /// wrapped lines). Runs after all children exist, and again whenever
+        /// HotReloadDiffer reconciles a child list, so it always sets both
+        /// margins explicitly: an element that moved, or whose parent's
+        /// spacing changed, must not keep a stale margin.
+        /// </summary>
+        internal static void ApplyItemSpacing(List<VisualElement> children, IRLayout layout)
+        {
+            if (layout == null || children == null)
             {
                 return;
             }
 
+            bool autoLayout = layout.mode == IRLayoutMode.Horizontal || layout.mode == IRLayoutMode.Vertical;
             bool horizontal = layout.mode == IRLayoutMode.Horizontal;
+            bool wraps = autoLayout && layout.layoutWrap == IRLayoutWrap.Wrap;
+
             for (int i = 0; i < children.Count; i++)
             {
                 bool isLast = i == children.Count - 1;
-                float spacing = isLast ? 0f : layout.itemSpacing;
+                float mainGap = autoLayout && !isLast ? layout.itemSpacing : 0f;
+                float crossGap = wraps ? layout.counterAxisSpacing : 0f;
 
-                if (horizontal)
-                {
-                    children[i].style.marginRight = spacing;
-                }
-                else
-                {
-                    children[i].style.marginBottom = spacing;
-                }
-
-                if (layout.layoutWrap == IRLayoutWrap.Wrap && layout.counterAxisSpacing != 0f && !isLast)
-                {
-                    if (horizontal)
-                    {
-                        children[i].style.marginBottom = layout.counterAxisSpacing;
-                    }
-                    else
-                    {
-                        children[i].style.marginRight = layout.counterAxisSpacing;
-                    }
-                }
+                children[i].style.marginRight = horizontal ? mainGap : crossGap;
+                children[i].style.marginBottom = horizontal ? crossGap : mainGap;
             }
         }
 
@@ -686,10 +680,45 @@ namespace FigmaBridge.UI
         // fallback for older API surfaces.
         // ------------------------------------------------------------
 
+        /// <summary>
+        /// The path data to draw for a vector: its fill geometry, falling
+        /// back to the flattened svgPath, then to its stroke geometry.
+        /// </summary>
+        private static string VectorOutline(IRVector vector)
+        {
+            string joined = JoinPathData(vector.fillGeometry);
+            if (!string.IsNullOrEmpty(joined))
+            {
+                return joined;
+            }
+            if (!string.IsNullOrEmpty(vector.svgPath))
+            {
+                return vector.svgPath;
+            }
+            return JoinPathData(vector.strokeGeometry);
+        }
+
+        private static string JoinPathData(List<IRVectorPath> paths)
+        {
+            if (paths == null || paths.Count == 0)
+            {
+                return string.Empty;
+            }
+            var parts = new List<string>(paths.Count);
+            foreach (IRVectorPath p in paths)
+            {
+                if (p != null && !string.IsNullOrEmpty(p.data))
+                {
+                    parts.Add(p.data);
+                }
+            }
+            return string.Join(" ", parts.ToArray());
+        }
+
         private static void ApplyVector(VisualElement element, IRNode node)
         {
             IRVector vector = node.vector;
-            string path = vector != null ? (string.IsNullOrEmpty(vector.svgPath) ? vector.fillGeometry : vector.svgPath) : null;
+            string path = vector != null ? VectorOutline(vector) : null;
 
             if (string.IsNullOrEmpty(path))
             {
@@ -782,15 +811,18 @@ namespace FigmaBridge.UI
                 case IRScaleMode.Fit:
                     element.style.unityBackgroundScaleMode = ScaleMode.ScaleToFit;
                     break;
-                case IRScaleMode.Crop:
-                    element.style.unityBackgroundScaleMode = ScaleMode.ScaleAndCrop;
+                case IRScaleMode.Stretch:
+                    element.style.unityBackgroundScaleMode = ScaleMode.StretchToFill;
                     break;
                 case IRScaleMode.Tile:
+                    // UI Toolkit's legacy scale modes cannot repeat an
+                    // image; cover the element instead.
                     element.style.unityBackgroundScaleMode = ScaleMode.ScaleAndCrop;
                     break;
                 case IRScaleMode.Fill:
                 default:
-                    element.style.unityBackgroundScaleMode = ScaleMode.StretchToFill;
+                    // FILL covers the element, cropping the overflow.
+                    element.style.unityBackgroundScaleMode = ScaleMode.ScaleAndCrop;
                     break;
             }
 
