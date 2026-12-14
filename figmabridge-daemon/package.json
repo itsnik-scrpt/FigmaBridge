@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "chokidar": "^3.6.0",
-    "sharp": "^0.33.4",
+    "sharp": "^0.33.5",
     "ws": "^8.17.0"
   },
   "devDependencies": {

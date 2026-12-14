@@ -5,6 +5,7 @@
 
 import * as fs from "fs";
 import * as http from "http";
+import * as path from "path";
 import type { AddressInfo } from "net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -577,7 +578,7 @@ describe("ASSET forwarding", () => {
       width: 1,
       height: 1,
       mimeType: "image/svg+xml", // normalized by the daemon from the asset type
-      localPath: `${cacheDir}/objects/${hash.slice(0, 2)}/${hash}.svg`,
+      localPath: path.join(cacheDir, "objects", hash.slice(0, 2), `${hash}.svg`),
     });
 
     // Hash verification: what is on disk is exactly what was declared.

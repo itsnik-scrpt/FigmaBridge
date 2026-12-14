@@ -32,7 +32,15 @@ function generate(source) {
     "",
     "",
   ].join("\n");
-  return header + fs.readFileSync(path.join(ROOT, source), "utf8");
+  return header + toLf(fs.readFileSync(path.join(ROOT, source), "utf8"));
+}
+
+/**
+ * Git may check files out with CRLF line endings (core.autocrlf on Windows).
+ * Compare and generate with LF so the check does not depend on that setting.
+ */
+function toLf(text) {
+  return text.replace(/\r\n/g, "\n");
 }
 
 const check = process.argv.includes("--check");
@@ -42,7 +50,7 @@ for (const [source, target] of COPIES) {
   const expected = generate(source);
   const targetPath = path.join(ROOT, target);
   if (check) {
-    const actual = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, "utf8") : "";
+    const actual = fs.existsSync(targetPath) ? toLf(fs.readFileSync(targetPath, "utf8")) : "";
     if (actual !== expected) {
       console.error(`${target} is out of date with ${source}.`);
       stale += 1;
