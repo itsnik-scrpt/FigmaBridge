@@ -12,7 +12,7 @@ describe("loadConfig", () => {
       cacheDir: path.join(os.homedir(), ".figmabridge", "cache"),
       maxPayloadBytes: 32 * 1024 * 1024,
       heartbeatIntervalMs: 10_000,
-      enableWebpConversion: true,
+      enableWebpConversion: false,
       webpQuality: 85,
     });
     expect(DEFAULT_PORT).toBe(4300);
@@ -42,8 +42,11 @@ describe("loadConfig", () => {
     expect(loadConfig(argv, {}).cacheDir).toBe(path.resolve("relative/cache"));
   });
 
-  it("disables WebP conversion with --no-webp", () => {
-    expect(loadConfig(["--no-webp"], {}).enableWebpConversion).toBe(false);
+  it("leaves WebP conversion off unless --webp is given; the last flag wins", () => {
+    expect(loadConfig([], {}).enableWebpConversion).toBe(false);
+    expect(loadConfig(["--webp"], {}).enableWebpConversion).toBe(true);
+    expect(loadConfig(["--webp", "--no-webp"], {}).enableWebpConversion).toBe(false);
+    expect(loadConfig(["--no-webp", "--webp"], {}).enableWebpConversion).toBe(true);
   });
 
   it("lets CLI flags win over environment variables", () => {

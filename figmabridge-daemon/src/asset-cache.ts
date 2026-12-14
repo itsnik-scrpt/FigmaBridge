@@ -52,6 +52,7 @@ const DOWNLOAD_RETRY_BASE_DELAY_MS = 300;
 
 const EXT_BY_TYPE: Record<string, string> = {
   PNG: "png",
+  JPEG: "jpg",
   SVG: "svg",
   WEBP: "webp",
   KTX2: "ktx2",
@@ -62,7 +63,8 @@ function extensionForType(type: string): string {
   return EXT_BY_TYPE[type] || "bin";
 }
 
-function sha256Hex(data: Buffer): string {
+/** Lowercase hex SHA-256 digest of `data`. */
+export function sha256Hex(data: Buffer): string {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
 
@@ -111,16 +113,36 @@ export class AssetCache extends EventEmitter {
   }
 
   /**
-   * Verifies `data`'s SHA-256 digest matches `hash`, then writes the asset
-   * bytes and metadata sidecar to disk and updates the in-memory index.
-   * Throws if the digest does not match (data integrity guard).
+   * Throws unless `data`'s SHA-256 digest equals `hash` (data integrity
+   * guard for bytes received from a plugin or downloaded from a URL).
    */
-  async store(hash: string, data: Buffer, type: string): Promise<AssetRecord> {
+  verify(hash: string, data: Buffer): void {
     const actualHash = sha256Hex(data);
     if (actualHash !== hash) {
       throw new Error(
         `AssetCache.store: SHA-256 mismatch for asset (expected '${hash}', computed '${actualHash}')`
       );
+    }
+  }
+
+  /**
+   * Verifies `data`'s SHA-256 digest matches `hash`, then writes the asset
+   * bytes and metadata sidecar to disk and updates the in-memory index.
+   * Throws if the digest does not match.
+   *
+   * Pass `{ derived: true }` to store bytes that were produced *from* an
+   * already-verified source (e.g. a WebP re-encode of a PNG): they are
+   * filed under the source's hash, which stays the asset's identity, and
+   * are not themselves hashed.
+   */
+  async store(
+    hash: string,
+    data: Buffer,
+    type: string,
+    options: { derived?: boolean } = {}
+  ): Promise<AssetRecord> {
+    if (!options.derived) {
+      this.verify(hash, data);
     }
 
     const ext = extensionForType(type);
@@ -414,6 +436,8 @@ function mimeTypeForType(type: string): string {
   switch (type) {
     case "PNG":
       return "image/png";
+    case "JPEG":
+      return "image/jpeg";
     case "SVG":
       return "image/svg+xml";
     case "WEBP":

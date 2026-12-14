@@ -68,6 +68,7 @@ describe("AssetCache.store", () => {
 
   it.each([
     ["PNG", "png", "image/png"],
+    ["JPEG", "jpg", "image/jpeg"],
     ["SVG", "svg", "image/svg+xml"],
     ["WEBP", "webp", "image/webp"],
     ["KTX2", "ktx2", "image/ktx2"],
@@ -77,6 +78,22 @@ describe("AssetCache.store", () => {
     const record = await cache.store(HASH, BYTES, type);
     expect(path.extname(record.filePath)).toBe(`.${extension}`);
     expect(record.mimeType).toBe(mimeType);
+  });
+
+  it("verify() throws on a digest mismatch and passes otherwise", () => {
+    expect(() => cache.verify(HASH, BYTES)).not.toThrow();
+    expect(() => cache.verify(HASH, Buffer.from("tampered"))).toThrow(/SHA-256 mismatch/);
+  });
+
+  it("files derived bytes under the source hash without hashing them", async () => {
+    const reencoded = Buffer.from("a re-encoding of the source bytes");
+
+    const record = await cache.store(HASH, reencoded, "WEBP", { derived: true });
+
+    expect(record).toMatchObject({ hash: HASH, type: "WEBP", mimeType: "image/webp" });
+    expect(path.basename(record.filePath)).toBe(`${HASH}.webp`);
+    expect(fs.readFileSync(record.filePath).equals(reencoded)).toBe(true);
+    expect(cache.get(HASH)).toEqual(record);
   });
 
   it("preserves createdAt when the same asset is stored again", async () => {
