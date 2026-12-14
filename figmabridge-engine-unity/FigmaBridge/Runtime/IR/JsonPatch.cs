@@ -33,6 +33,10 @@ namespace FigmaBridge.IR
         /// a patch (per RFC 6902, replacing "" would replace the whole
         /// document) — for that case a new root object is returned. Callers
         /// should always use the returned value as the new document root.
+        ///
+        /// The operation is atomic: the patch is applied to a deep copy, so
+        /// <paramref name="doc"/> is never modified, and if any operation
+        /// throws, the caller's document is exactly as it was.
         /// </summary>
         public static object Apply(List<JsonPatchOperation> operations, object doc)
         {
@@ -41,7 +45,7 @@ namespace FigmaBridge.IR
                 throw new ArgumentNullException(nameof(operations));
             }
 
-            object current = doc;
+            object current = DeepClone(doc);
             foreach (JsonPatchOperation op in operations)
             {
                 current = ApplyOne(op, current);
@@ -75,14 +79,14 @@ namespace FigmaBridge.IR
             switch (op.op)
             {
                 case JsonPatchOp.Add:
-                    return Add(doc, ParsePointer(op.path), op.value);
+                    return Add(doc, ParsePointer(op.path), DeepClone(op.value));
                 case JsonPatchOp.Remove:
                     return Remove(doc, ParsePointer(op.path));
                 case JsonPatchOp.Replace:
-                    return Replace(doc, ParsePointer(op.path), op.value);
+                    return Replace(doc, ParsePointer(op.path), DeepClone(op.value));
                 case JsonPatchOp.Move:
                     {
-                        if (string.IsNullOrEmpty(op.from))
+                        if (op.from == null)
                         {
                             throw new JsonPatchException("'move' operation requires a 'from' pointer");
                         }
@@ -93,7 +97,8 @@ namespace FigmaBridge.IR
                     }
                 case JsonPatchOp.Copy:
                     {
-                        if (string.IsNullOrEmpty(op.from))
+                        // An empty pointer is valid here: it copies the whole document.
+                        if (op.from == null)
                         {
                             throw new JsonPatchException("'copy' operation requires a 'from' pointer");
                         }
