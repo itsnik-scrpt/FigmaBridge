@@ -43,3 +43,6 @@ Thumbs.db
 
 # Test coverage
 coverage/
+
+# .NET build output (Unity checks under figmabridge-engine-unity/Tests~)
+bin/

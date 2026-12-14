@@ -569,10 +569,10 @@ namespace FigmaBridge.IR
         {
             var doc = new IRDocument
             {
-                schemaVersion = GetInt(obj, "schemaVersion", 1),
+                schemaVersion = GetString(obj, "schemaVersion", "1.0.0"),
                 documentId = GetString(obj, "documentId", string.Empty),
                 name = GetString(obj, "name", string.Empty),
-                lastModified = GetString(obj, "lastModified", string.Empty)
+                lastModified = GetLong(obj, "lastModified", 0L)
             };
 
             if (obj.TryGetValue("root", out object rootObj) && rootObj is Dictionary<string, object> rootDict)
@@ -642,11 +642,23 @@ namespace FigmaBridge.IR
                 msg.patches = ParsePatchList(patchesList);
             }
 
-            msg.assetHash = GetString(obj, "assetHash", null);
-            msg.assetMimeType = GetString(obj, "assetMimeType", null);
-            msg.assetBase64 = GetString(obj, "assetBase64", null);
+            msg.documentId = GetString(obj, "documentId", null);
+            msg.baseVersion = GetLong(obj, "baseVersion", 0L);
+
+            var assetDict = GetDict(obj, "asset");
+            if (assetDict != null)
+            {
+                msg.asset = ParseAsset(assetDict);
+            }
+            msg.dataBase64 = GetString(obj, "dataBase64", null);
+
             msg.clientType = GetString(obj, "clientType", null);
             msg.clientName = GetString(obj, "clientName", null);
+            msg.protocolVersion = GetString(obj, "protocolVersion", null);
+
+            msg.messageId = GetString(obj, "messageId", null);
+            msg.ok = GetBool(obj, "ok", true);
+            msg.error = GetString(obj, "error", null);
 
             msg.rawPayload = obj;
 
@@ -721,9 +733,7 @@ namespace FigmaBridge.IR
                 visible = GetBool(d, "visible", true),
                 locked = GetBool(d, "locked", false),
                 opacity = GetFloat(d, "opacity", 1f),
-                componentKey = GetString(d, "componentKey", null),
-                absoluteWidth = GetFloat(d, "absoluteWidth", 0f),
-                absoluteHeight = GetFloat(d, "absoluteHeight", 0f)
+                componentKey = GetString(d, "componentKey", null)
             };
 
             node.type = ParseNodeType(GetString(d, "type", IRNodeType.Frame));
@@ -765,19 +775,17 @@ namespace FigmaBridge.IR
                 node.image = ParseImageRef(imageDict);
             }
 
-            var variantList = GetList(d, "variantProperties");
-            if (variantList != null)
+            // variantProperties is a name -> value record on the wire.
+            var variantDict = GetDict(d, "variantProperties");
+            if (variantDict != null)
             {
-                foreach (object v in variantList)
+                foreach (KeyValuePair<string, object> entry in variantDict)
                 {
-                    if (v is Dictionary<string, object> vd)
+                    node.variantProperties.Add(new IRVariantProperty
                     {
-                        node.variantProperties.Add(new IRVariantProperty
-                        {
-                            key = GetString(vd, "key", string.Empty),
-                            value = GetString(vd, "value", string.Empty)
-                        });
-                    }
+                        key = entry.Key,
+                        value = entry.Value as string ?? string.Empty
+                    });
                 }
             }
 
@@ -849,11 +857,23 @@ namespace FigmaBridge.IR
             }
 
             layout.itemSpacing = GetFloat(d, "itemSpacing", 0f);
-            layout.counterAxisSpacing = GetFloat(d, "counterAxisSpacing", 0f);
+            layout.hasCounterAxisSpacing = d.ContainsKey("counterAxisSpacing");
+            layout.counterAxisSpacing = GetFloat(d, "counterAxisSpacing", layout.itemSpacing);
 
             layout.layoutWrap = ParseEnum(GetString(d, "layoutWrap", IRLayoutWrap.NoWrap),
                 new[] { IRLayoutWrap.NoWrap, IRLayoutWrap.Wrap },
                 IRLayoutWrap.NoWrap, "IRLayout.layoutWrap");
+
+            var positionDict = GetDict(d, "position");
+            if (positionDict != null)
+            {
+                layout.hasPosition = true;
+                layout.position = new IRVector2
+                {
+                    x = GetFloat(positionDict, "x", 0f),
+                    y = GetFloat(positionDict, "y", 0f)
+                };
+            }
 
             return layout;
         }
@@ -866,9 +886,9 @@ namespace FigmaBridge.IR
                 return dim;
             }
 
-            dim.mode = ParseEnum(GetString(d, "mode", IRDimensionMode.Auto),
-                new[] { IRDimensionMode.Auto, IRDimensionMode.Fixed, IRDimensionMode.Percent },
-                IRDimensionMode.Auto, "IRDimension.mode");
+            dim.mode = ParseEnum(GetString(d, "mode", IRDimensionMode.Fixed),
+                new[] { IRDimensionMode.Fixed, IRDimensionMode.HugContent, IRDimensionMode.FillContainer },
+                IRDimensionMode.Fixed, "IRDimension.mode");
             dim.value = GetFloat(d, "value", 0f);
             return dim;
         }
@@ -957,10 +977,12 @@ namespace FigmaBridge.IR
                     IRPaintType.Solid, "IRPaint.type"),
                 imageHash = GetString(d, "imageHash", null),
                 scaleMode = ParseEnum(GetString(d, "scaleMode", IRScaleMode.Fill),
-                    new[] { IRScaleMode.Fill, IRScaleMode.Fit, IRScaleMode.Crop, IRScaleMode.Tile },
+                    new[] { IRScaleMode.Fill, IRScaleMode.Fit, IRScaleMode.Tile, IRScaleMode.Stretch },
                     IRScaleMode.Fill, "IRPaint.scaleMode"),
                 opacity = GetFloat(d, "opacity", 1f),
-                visible = GetBool(d, "visible", true)
+                visible = GetBool(d, "visible", true),
+                hasOpacity = d.ContainsKey("opacity"),
+                hasVisible = d.ContainsKey("visible")
             };
 
             var colorDict = GetDict(d, "color");
@@ -1054,7 +1076,7 @@ namespace FigmaBridge.IR
                 characters = GetString(d, "characters", string.Empty),
                 fontFamily = GetString(d, "fontFamily", "Arial"),
                 fontWeight = GetInt(d, "fontWeight", 400),
-                fontStyle = GetString(d, "fontStyle", "normal"),
+                fontStyle = GetString(d, "fontStyle", "Regular"),
                 fontSize = GetFloat(d, "fontSize", 14f)
             };
 
@@ -1066,7 +1088,8 @@ namespace FigmaBridge.IR
                     unit = ParseEnum(GetString(lineHeightDict, "unit", IRUnit.Auto),
                         new[] { IRUnit.Auto, IRUnit.Pixels, IRUnit.Percent },
                         IRUnit.Auto, "IRText.lineHeight.unit"),
-                    value = GetFloat(lineHeightDict, "value", 0f)
+                    value = GetFloat(lineHeightDict, "value", 0f),
+                    hasValue = lineHeightDict.ContainsKey("value")
                 };
             }
 
@@ -1122,9 +1145,32 @@ namespace FigmaBridge.IR
             return new IRVector
             {
                 svgPath = GetString(d, "svgPath", string.Empty),
-                fillGeometry = GetString(d, "fillGeometry", string.Empty),
-                strokeGeometry = GetString(d, "strokeGeometry", string.Empty)
+                fillGeometry = ParseVectorPaths(GetList(d, "fillGeometry")),
+                strokeGeometry = ParseVectorPaths(GetList(d, "strokeGeometry"))
             };
+        }
+
+        private static List<IRVectorPath> ParseVectorPaths(List<object> list)
+        {
+            var result = new List<IRVectorPath>();
+            if (list == null)
+            {
+                return result;
+            }
+            foreach (object item in list)
+            {
+                if (item is Dictionary<string, object> pd)
+                {
+                    result.Add(new IRVectorPath
+                    {
+                        windingRule = ParseEnum(GetString(pd, "windingRule", IRWindingRule.NonZero),
+                            new[] { IRWindingRule.NonZero, IRWindingRule.EvenOdd },
+                            IRWindingRule.NonZero, "IRVectorPath.windingRule"),
+                        data = GetString(pd, "data", string.Empty)
+                    });
+                }
+            }
+            return result;
         }
 
         private static IRImageRef ParseImageRef(Dictionary<string, object> d)
@@ -1133,8 +1179,9 @@ namespace FigmaBridge.IR
             {
                 imageHash = GetString(d, "imageHash", string.Empty),
                 url = GetString(d, "url", null),
+                bytes = GetString(d, "bytes", null),
                 scaleMode = ParseEnum(GetString(d, "scaleMode", IRScaleMode.Fill),
-                    new[] { IRScaleMode.Fill, IRScaleMode.Fit, IRScaleMode.Crop, IRScaleMode.Tile },
+                    new[] { IRScaleMode.Fill, IRScaleMode.Fit, IRScaleMode.Tile, IRScaleMode.Stretch },
                     IRScaleMode.Fill, "IRImageRef.scaleMode")
             };
         }
@@ -1147,8 +1194,15 @@ namespace FigmaBridge.IR
                 return c;
             }
 
-            c.horizontal = GetString(d, "horizontal", "LEFT");
-            c.vertical = GetString(d, "vertical", "TOP");
+            string[] allowed =
+            {
+                IRConstraintValue.Min, IRConstraintValue.Center, IRConstraintValue.Max,
+                IRConstraintValue.Stretch, IRConstraintValue.Scale
+            };
+            c.horizontal = ParseEnum(GetString(d, "horizontal", IRConstraintValue.Min), allowed,
+                IRConstraintValue.Min, "IRConstraints.horizontal");
+            c.vertical = ParseEnum(GetString(d, "vertical", IRConstraintValue.Min), allowed,
+                IRConstraintValue.Min, "IRConstraints.vertical");
             return c;
         }
 
@@ -1160,39 +1214,95 @@ namespace FigmaBridge.IR
                 return tokens;
             }
 
-            // Tokens may arrive either as an "entries" array or as a flat
-            // key -> value map. Support both shapes tolerantly.
-            var entriesList = GetList(d, "entries");
-            if (entriesList != null)
+            var colors = GetDict(d, "colors");
+            if (colors != null)
             {
-                foreach (object e in entriesList)
+                foreach (KeyValuePair<string, object> entry in colors)
                 {
-                    if (e is Dictionary<string, object> ed)
+                    IRColor color = ParseColor(entry.Value as Dictionary<string, object>);
+                    if (color != null)
                     {
-                        tokens.entries.Add(new IRDesignTokenEntry
-                        {
-                            key = GetString(ed, "key", string.Empty),
-                            type = GetString(ed, "type", "color"),
-                            value = GetString(ed, "value", string.Empty)
-                        });
+                        tokens.colors.Add(new IRColorToken { name = entry.Key, color = color });
                     }
                 }
             }
-            else
+
+            var typography = GetDict(d, "typography");
+            if (typography != null)
             {
-                foreach (var kvp in d)
+                foreach (KeyValuePair<string, object> entry in typography)
                 {
-                    if (kvp.Key == "entries") continue;
-                    tokens.entries.Add(new IRDesignTokenEntry
+                    if (entry.Value is Dictionary<string, object> td)
                     {
-                        key = kvp.Key,
-                        type = "color",
-                        value = kvp.Value != null ? kvp.Value.ToString() : string.Empty
-                    });
+                        tokens.typography.Add(ParseTextStyleToken(entry.Key, td));
+                    }
                 }
             }
 
+            tokens.spacing = ParseNumberTokens(GetDict(d, "spacing"));
+            tokens.radii = ParseNumberTokens(GetDict(d, "radii"));
             return tokens;
+        }
+
+        private static List<IRNumberToken> ParseNumberTokens(Dictionary<string, object> d)
+        {
+            var result = new List<IRNumberToken>();
+            if (d == null)
+            {
+                return result;
+            }
+            foreach (KeyValuePair<string, object> entry in d)
+            {
+                if (entry.Value is double)
+                {
+                    result.Add(new IRNumberToken { name = entry.Key, value = ToFloat(entry.Value) });
+                }
+            }
+            return result;
+        }
+
+        private static IRTextStyleToken ParseTextStyleToken(string name, Dictionary<string, object> d)
+        {
+            var token = new IRTextStyleToken
+            {
+                name = name,
+                fontFamily = GetString(d, "fontFamily", "Arial"),
+                fontWeight = GetInt(d, "fontWeight", 400),
+                fontStyle = GetString(d, "fontStyle", "Regular"),
+                fontSize = GetFloat(d, "fontSize", 14f),
+                textCase = ParseEnum(GetString(d, "textCase", IRTextCase.Original),
+                    new[] { IRTextCase.Original, IRTextCase.Upper, IRTextCase.Lower, IRTextCase.Title },
+                    IRTextCase.Original, "IRTextStyleToken.textCase"),
+                textDecoration = ParseEnum(GetString(d, "textDecoration", IRTextDecoration.None),
+                    new[] { IRTextDecoration.None, IRTextDecoration.Underline, IRTextDecoration.Strikethrough },
+                    IRTextDecoration.None, "IRTextStyleToken.textDecoration")
+            };
+
+            var lineHeightDict = GetDict(d, "lineHeight");
+            if (lineHeightDict != null)
+            {
+                token.lineHeight = new IRLineHeight
+                {
+                    unit = ParseEnum(GetString(lineHeightDict, "unit", IRUnit.Auto),
+                        new[] { IRUnit.Auto, IRUnit.Pixels, IRUnit.Percent },
+                        IRUnit.Auto, "IRTextStyleToken.lineHeight.unit"),
+                    value = GetFloat(lineHeightDict, "value", 0f),
+                    hasValue = lineHeightDict.ContainsKey("value")
+                };
+            }
+
+            var letterSpacingDict = GetDict(d, "letterSpacing");
+            if (letterSpacingDict != null)
+            {
+                token.letterSpacing = new IRLetterSpacing
+                {
+                    unit = ParseEnum(GetString(letterSpacingDict, "unit", IRUnit.Pixels),
+                        new[] { IRUnit.Pixels, IRUnit.Percent },
+                        IRUnit.Pixels, "IRTextStyleToken.letterSpacing.unit"),
+                    value = GetFloat(letterSpacingDict, "value", 0f)
+                };
+            }
+            return token;
         }
 
         private static List<IRAsset> ParseAssetList(List<object> list)
@@ -1202,25 +1312,36 @@ namespace FigmaBridge.IR
             {
                 return result;
             }
-
             foreach (object item in list)
             {
                 if (item is Dictionary<string, object> d)
                 {
-                    result.Add(new IRAsset
-                    {
-                        hash = GetString(d, "hash", string.Empty),
-                        type = GetString(d, "type", IRAssetType.Image),
-                        url = GetString(d, "url", null),
-                        localPath = GetString(d, "localPath", null),
-                        width = GetInt(d, "width", 0),
-                        height = GetInt(d, "height", 0),
-                        mimeType = GetString(d, "mimeType", null)
-                    });
+                    result.Add(ParseAsset(d));
                 }
             }
-
             return result;
+        }
+
+        public static IRAsset ParseAsset(Dictionary<string, object> d)
+        {
+            return new IRAsset
+            {
+                hash = GetString(d, "hash", string.Empty),
+                type = ParseEnum(GetString(d, "type", IRAssetType.Png),
+                    new[]
+                    {
+                        IRAssetType.Png, IRAssetType.Jpeg, IRAssetType.Svg,
+                        IRAssetType.Webp, IRAssetType.Ktx2, IRAssetType.Font
+                    },
+                    IRAssetType.Png, "IRAsset.type"),
+                url = GetString(d, "url", null),
+                localPath = GetString(d, "localPath", null),
+                width = GetFloat(d, "width", 0f),
+                height = GetFloat(d, "height", 0f),
+                hasWidth = d.ContainsKey("width"),
+                hasHeight = d.ContainsKey("height"),
+                mimeType = GetString(d, "mimeType", null)
+            };
         }
 
         // ---------------- helpers ----------------

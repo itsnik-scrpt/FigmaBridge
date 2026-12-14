@@ -50,11 +50,12 @@ namespace FigmaBridge.IR
         public const string Wrap = "WRAP";
     }
 
+    /// <summary>How a node sizes itself along one axis (IRDimension.mode).</summary>
     public static class IRDimensionMode
     {
-        public const string Auto = "AUTO";
         public const string Fixed = "FIXED";
-        public const string Percent = "PERCENT";
+        public const string HugContent = "HUG_CONTENT";
+        public const string FillContainer = "FILL_CONTAINER";
     }
 
     public static class IRPaintType
@@ -137,15 +138,33 @@ namespace FigmaBridge.IR
     {
         public const string Fill = "FILL";
         public const string Fit = "FIT";
-        public const string Crop = "CROP";
         public const string Tile = "TILE";
+        public const string Stretch = "STRETCH";
     }
 
     public static class IRAssetType
     {
-        public const string Image = "IMAGE";
+        public const string Png = "PNG";
+        public const string Jpeg = "JPEG";
+        public const string Svg = "SVG";
+        public const string Webp = "WEBP";
+        public const string Ktx2 = "KTX2";
         public const string Font = "FONT";
-        public const string Vector = "VECTOR";
+    }
+
+    public static class IRConstraintValue
+    {
+        public const string Min = "MIN";
+        public const string Center = "CENTER";
+        public const string Max = "MAX";
+        public const string Stretch = "STRETCH";
+        public const string Scale = "SCALE";
+    }
+
+    public static class IRWindingRule
+    {
+        public const string NonZero = "NONZERO";
+        public const string EvenOdd = "EVENODD";
     }
 
     public static class BridgeMessageType
@@ -176,7 +195,7 @@ namespace FigmaBridge.IR
     [Serializable]
     public class IRDimension
     {
-        public string mode = IRDimensionMode.Auto;
+        public string mode = IRDimensionMode.Fixed;
         public float value;
 
         public IRDimension() { }
@@ -210,7 +229,16 @@ namespace FigmaBridge.IR
         public IRPadding padding = new IRPadding();
         public float itemSpacing;
         public float counterAxisSpacing;
+        /// <summary>False when the document omitted counterAxisSpacing (it is optional).</summary>
+        public bool hasCounterAxisSpacing;
         public string layoutWrap = IRLayoutWrap.NoWrap;
+        /// <summary>
+        /// Offset from the parent's top-left corner, in pixels. Only applies
+        /// when the parent's layout mode is NONE; see hasPosition.
+        /// </summary>
+        public IRVector2 position = new IRVector2();
+        /// <summary>False when the document omitted position (it is optional).</summary>
+        public bool hasPosition;
     }
 
     [Serializable]
@@ -255,6 +283,10 @@ namespace FigmaBridge.IR
         public string scaleMode = IRScaleMode.Fill;
         public float opacity = 1f;
         public bool visible = true;
+        /// <summary>False when the document omitted opacity (it is optional).</summary>
+        public bool hasOpacity;
+        /// <summary>False when the document omitted visible (it is optional).</summary>
+        public bool hasVisible;
     }
 
     [Serializable]
@@ -315,6 +347,8 @@ namespace FigmaBridge.IR
     {
         public string unit = IRUnit.Auto;
         public float value;
+        /// <summary>False when the document omitted value (it is optional, e.g. for AUTO).</summary>
+        public bool hasValue;
     }
 
     [Serializable]
@@ -330,7 +364,8 @@ namespace FigmaBridge.IR
         public string characters = string.Empty;
         public string fontFamily = "Arial";
         public int fontWeight = 400;
-        public string fontStyle = "normal";
+        /// <summary>The font's style name as authored, e.g. "Semi Bold Italic".</summary>
+        public string fontStyle = "Regular";
         public float fontSize = 14f;
         public IRLineHeight lineHeight = new IRLineHeight();
         public IRLetterSpacing letterSpacing = new IRLetterSpacing();
@@ -343,11 +378,19 @@ namespace FigmaBridge.IR
     }
 
     [Serializable]
+    public class IRVectorPath
+    {
+        public string windingRule = IRWindingRule.NonZero;
+        /// <summary>SVG path data, e.g. "M0 0L10 0L10 10Z".</summary>
+        public string data = string.Empty;
+    }
+
+    [Serializable]
     public class IRVector
     {
         public string svgPath = string.Empty;
-        public string fillGeometry = string.Empty;
-        public string strokeGeometry = string.Empty;
+        public List<IRVectorPath> fillGeometry = new List<IRVectorPath>();
+        public List<IRVectorPath> strokeGeometry = new List<IRVectorPath>();
     }
 
     [Serializable]
@@ -355,40 +398,70 @@ namespace FigmaBridge.IR
     {
         public string imageHash = string.Empty;
         public string url;
+        public string bytes;
         public string scaleMode = IRScaleMode.Fill;
     }
 
     [Serializable]
     public class IRAsset
     {
+        /// <summary>Lowercase hex SHA-256 of the asset's bytes; what imageHash fields refer to.</summary>
         public string hash = string.Empty;
-        public string type = IRAssetType.Image;
+        public string type = IRAssetType.Png;
         public string url;
         public string localPath;
-        public int width;
-        public int height;
+        public float width;
+        public float height;
+        public bool hasWidth;
+        public bool hasHeight;
         public string mimeType;
     }
 
     [Serializable]
     public class IRConstraints
     {
-        public string horizontal = "LEFT";
-        public string vertical = "TOP";
+        public string horizontal = IRConstraintValue.Min;
+        public string vertical = IRConstraintValue.Min;
+    }
+
+    // Design tokens are name -> value records on the wire. They are held as
+    // lists of named entries here because Unity cannot serialize dictionaries.
+
+    [Serializable]
+    public class IRColorToken
+    {
+        public string name = string.Empty;
+        public IRColor color = new IRColor(0, 0, 0, 1);
     }
 
     [Serializable]
-    public class IRDesignTokenEntry
+    public class IRNumberToken
     {
-        public string key = string.Empty;
-        public string type = "color";
-        public string value = string.Empty;
+        public string name = string.Empty;
+        public float value;
+    }
+
+    [Serializable]
+    public class IRTextStyleToken
+    {
+        public string name = string.Empty;
+        public string fontFamily = "Arial";
+        public int fontWeight = 400;
+        public string fontStyle = "Regular";
+        public float fontSize = 14f;
+        public IRLineHeight lineHeight = new IRLineHeight();
+        public IRLetterSpacing letterSpacing = new IRLetterSpacing();
+        public string textCase = IRTextCase.Original;
+        public string textDecoration = IRTextDecoration.None;
     }
 
     [Serializable]
     public class IRDesignTokens
     {
-        public List<IRDesignTokenEntry> entries = new List<IRDesignTokenEntry>();
+        public List<IRColorToken> colors = new List<IRColorToken>();
+        public List<IRTextStyleToken> typography = new List<IRTextStyleToken>();
+        public List<IRNumberToken> spacing = new List<IRNumberToken>();
+        public List<IRNumberToken> radii = new List<IRNumberToken>();
     }
 
     [Serializable]
@@ -416,20 +489,16 @@ namespace FigmaBridge.IR
         public string componentKey;
         public List<IRVariantProperty> variantProperties = new List<IRVariantProperty>();
         public IRConstraints constraints = new IRConstraints();
-
-        // Raw width/height in Figma-space (absolute), useful as a fallback
-        // when layout sizing is FIXED but layout.width/height are unset.
-        public float absoluteWidth;
-        public float absoluteHeight;
     }
 
     [Serializable]
     public class IRDocument
     {
-        public int schemaVersion = 1;
+        public string schemaVersion = "1.0.0";
         public string documentId = string.Empty;
         public string name = string.Empty;
-        public string lastModified = string.Empty;
+        /// <summary>Epoch milliseconds of the last modification.</summary>
+        public long lastModified;
         public IRNode root;
         public IRDesignTokens tokens = new IRDesignTokens();
         public List<IRAsset> assets = new List<IRAsset>();
@@ -459,13 +528,24 @@ namespace FigmaBridge.IR
         // on `type`. Kept flat (rather than nested "payload" object) to
         // mirror the wire envelope described in the spec, while still
         // supporting arbitrary nested payload data via rawPayload.
+        // FULL_SYNC
         public IRDocument document;
+        // PATCH
+        public string documentId;
+        public long baseVersion;
         public List<JsonPatchOperation> patches;
-        public string assetHash;
-        public string assetMimeType;
-        public string assetBase64;
+        // ASSET
+        public IRAsset asset;
+        /// <summary>Base64 asset bytes, when a sender transports them inline. The daemon strips this and sets asset.localPath instead.</summary>
+        public string dataBase64;
+        // HELLO
         public string clientType;
         public string clientName;
+        public string protocolVersion;
+        // ACK
+        public string messageId;
+        public bool ok = true;
+        public string error;
 
         // Fallback bag for anything not explicitly modeled above, keyed
         // by field name, holding parsed MiniJson values.
