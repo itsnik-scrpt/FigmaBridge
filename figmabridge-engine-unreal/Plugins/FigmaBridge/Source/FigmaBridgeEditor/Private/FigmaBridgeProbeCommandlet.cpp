@@ -1,5 +1,6 @@
 #include "FigmaBridgeProbeCommandlet.h"
 
+#include "FigmaBridgeImporter.h"
 #include "FigmaBridgeJsonPatch.h"
 #include "FigmaBridgeSubsystem.h"
 #include "FigmaBridgeView.h"
@@ -18,7 +19,9 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Blueprint/WidgetTree.h"
 #include "UObject/StrongObjectPtr.h"
+#include "WidgetBlueprint.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFigmaBridgeProbe, Log, All);
 
@@ -164,6 +167,28 @@ int32 UFigmaBridgeProbeCommandlet::Main(const FString& Params)
 		{
 			UE_LOG(LogFigmaBridgeProbe, Error, TEXT("PROBE: FAIL the widget tree was not built or not reused"));
 			++Failures;
+		}
+
+		if (FParse::Param(*Params, TEXT("Import")))
+		{
+			const FFigmaBridgeImportResult Imported = FFigmaBridgeImporter::Import(*Bridge);
+			UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: %s"), *Imported.Describe());
+			if (!Imported.WidgetBlueprint)
+			{
+				++Failures;
+			}
+			else
+			{
+				TArray<UWidget*> Widgets;
+				Imported.WidgetBlueprint->WidgetTree->GetAllWidgets(Widgets);
+				const bool bCompiled = Imported.WidgetBlueprint->Status != BS_Error;
+				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: Widget Blueprint %s: %d widgets, %s"),
+					*Imported.WidgetBlueprint->GetPathName(), Widgets.Num(), bCompiled ? TEXT("compiles") : TEXT("does NOT compile"));
+				if (!bCompiled || Widgets.Num() == 0)
+				{
+					++Failures;
+				}
+			}
 		}
 	}
 	else

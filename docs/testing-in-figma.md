@@ -79,6 +79,34 @@ lists each update.
 
 Press **Sync now** in the panel at any time to force a fresh sync.
 
+## Anchoring a panel
+
+By default the plugin syncs whatever is selected: one selected frame, or the
+whole page when nothing (or more than one thing) is selected. To keep one
+panel in sync while you click around, **anchor** it. While a panel is
+anchored:
+
+- only that panel is sent, whatever you select;
+- only edits inside it trigger a sync; edits elsewhere on the page are
+  ignored.
+
+Three ways to anchor, all under **Plugins → Development → FigmaBridge**, and
+in quick actions (Ctrl+K or ⌘K, then type "FigmaBridge"):
+
+| Command | What it does |
+|---|---|
+| **Anchor panel by name…** | Type part of a frame's name and pick it from the list |
+| **Anchor selected panel** | Anchors the one frame you have selected |
+| **Clear anchor** | Goes back to following the selection |
+
+The panel also has an **Anchor selection** button, which becomes **Clear
+anchor** while something is anchored, and shows the anchored panel's name.
+
+Frames, components, instances, sections and groups can be anchored. The
+anchor is remembered per page, in the file, so it is still there the next
+time you run the plugin. If the anchored panel is deleted, the plugin says
+so and goes back to following the selection.
+
 ## What is and is not carried across
 
 The preview is a faithful view of what the IR contains, so differences from
@@ -91,6 +119,11 @@ radial fills; image fills; strokes; corner radii; drop and inner shadows;
 layer and background blur; opacity and blend modes; text (font, weight,
 size, line height, letter spacing, alignment, case, decoration); vector
 shapes as filled paths.
+
+Vector shapes and text layers that contain an emoji also travel as a
+transparent picture rendered by Figma, for engines that cannot draw them
+(Unreal uses it). A picture is only rendered again when the layer's look
+changes, not when it moves.
 
 **Not carried yet:**
 
@@ -112,6 +145,12 @@ shapes as filled paths.
 Check the daemon terminal is still running and shows port 4300. The plugin
 always connects to `ws://localhost:4300`, so the daemon must use the default
 port.
+
+**Figma shows a generic `</>` icon instead of the FigmaBridge logo.**
+That is expected. Figma has no manifest setting for a plugin's icon: a
+development plugin always gets the generic one. The logo is set when the
+plugin is published, on the publish page; use
+`figmabridge-plugin/assets/icon-128.png`. The panel itself shows the logo.
 
 **The panel never opens, or closes immediately.**
 Open the plugin console with **Plugins → Development → Open Console** and

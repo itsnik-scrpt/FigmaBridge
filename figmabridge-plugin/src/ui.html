@@ -31,22 +31,26 @@
   }
 
   header {
-    padding: 12px 14px 10px 14px;
+    padding: 10px 14px;
     border-bottom: 1px solid #e6e6e6;
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .title-row {
-    display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 10px;
   }
 
-  .title {
-    font-weight: 600;
-    font-size: 13px;
+  .logo {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  .log-count {
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: #ececec;
+    color: #666;
+    font-size: 9px;
   }
 
   .status-row {
@@ -132,6 +136,29 @@
     cursor: pointer;
   }
 
+  .anchor-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid #e6e6e6;
+  }
+
+  .anchor-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: #555;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .anchor-text.anchored {
+    color: #1a1a1a;
+    font-weight: 600;
+  }
+
   .ack {
     font-size: 10px;
     color: #14ae5c;
@@ -186,10 +213,13 @@
 <body>
 <div class="app">
   <header>
-    <div class="title-row">
-      <div class="title">FigmaBridge</div>
-      <button id="closeBtn" title="Close plugin">Close</button>
-    </div>
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#16161F"/>
+      <path d="M15 6.5h-4a4 4 0 0 0 0 8h4z" fill="#FF6B57"/>
+      <path d="M15 17.5h-4a4 4 0 0 0 0 8h4z" fill="#8F6BFF"/>
+      <circle cx="21" cy="10.5" r="4" fill="#38B6FF"/>
+      <rect x="17" y="17.5" width="8" height="8" rx="1.5" fill="#2BD9A0"/>
+    </svg>
     <div class="status-row">
       <span id="statusDot" class="dot disconnected"></span>
       <span id="statusText" class="status-text">Disconnected</span>
@@ -202,6 +232,11 @@
       <input id="autoReconnectToggle" type="checkbox" checked />
       Auto-reconnect
     </label>
+  </div>
+
+  <div class="anchor-row">
+    <span id="anchorText" class="anchor-text" title="What is being synced">Syncing: the selection, or the whole page</span>
+    <button id="anchorBtn" title="Keep syncing the selected frame, whatever is selected later">Anchor selection</button>
   </div>
 
   <div id="ackBanner" class="ack"></div>

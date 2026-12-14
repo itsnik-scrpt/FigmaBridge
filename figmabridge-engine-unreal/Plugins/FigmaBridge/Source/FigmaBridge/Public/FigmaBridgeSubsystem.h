@@ -8,6 +8,7 @@
 #include "FigmaBridgeSubsystem.generated.h"
 
 class IWebSocket;
+class UFont;
 class UTexture2D;
 
 UENUM(BlueprintType)
@@ -87,6 +88,16 @@ public:
 	/** The texture for an image hash, or null while it has not arrived. */
 	UTexture2D* FindTexture(const FString& Hash) const;
 
+	/** The encoded PNG or JPEG bytes of an image, as received; null if it has not arrived. */
+	const TArray<uint8>* FindAssetBytes(const FString& Hash) const { return AssetBytes.Find(Hash); }
+
+	/**
+	 * A font object for the installed font closest to this face, loaded
+	 * straight from the system font file; null if the family is not
+	 * installed. Meant for the live view; the importer makes real assets.
+	 */
+	const UObject* ResolveFont(const FString& Family, int32 Weight, bool bItalic);
+
 	/** Bumped whenever a texture is added, so views know to redraw image fills. */
 	int32 GetAssetRevision() const { return AssetRevision; }
 
@@ -136,4 +147,10 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FString, TObjectPtr<UTexture2D>> Textures;
+
+	TMap<FString, TArray<uint8>> AssetBytes;
+
+	/** System font file (path and face index) -> the transient font made for it. */
+	UPROPERTY(Transient)
+	TMap<FString, TObjectPtr<UFont>> Fonts;
 };

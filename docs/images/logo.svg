@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="256" height="256" role="img" aria-label="FigmaBridge">
+  <!-- Left: the soft shapes of a design tool. Right: the hard blocks of an engine. The seam between them is the bridge. -->
+  <rect width="32" height="32" rx="8" fill="#16161F"/>
+  <path d="M15 6.5h-4a4 4 0 0 0 0 8h4z" fill="#FF6B57"/>
+  <path d="M15 17.5h-4a4 4 0 0 0 0 8h4z" fill="#8F6BFF"/>
+  <circle cx="21" cy="10.5" r="4" fill="#38B6FF"/>
+  <rect x="17" y="17.5" width="8" height="8" rx="1.5" fill="#2BD9A0"/>
+</svg>

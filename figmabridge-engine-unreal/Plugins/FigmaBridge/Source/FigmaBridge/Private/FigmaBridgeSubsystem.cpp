@@ -1,9 +1,12 @@
 #include "FigmaBridgeSubsystem.h"
 
+#include "FigmaBridgeFontLibrary.h"
 #include "FigmaBridgeJsonPatch.h"
 #include "FigmaBridgeModule.h"
 
+#include "Engine/Font.h"
 #include "Engine/Texture2D.h"
+#include "Fonts/CompositeFont.h"
 #include "HttpModule.h"
 #include "IWebSocket.h"
 #include "ImageUtils.h"
@@ -111,6 +114,31 @@ UTexture2D* UFigmaBridgeSubsystem::FindTexture(const FString& Hash) const
 {
 	const TObjectPtr<UTexture2D>* Found = Textures.Find(Hash);
 	return Found ? Found->Get() : nullptr;
+}
+
+const UObject* UFigmaBridgeSubsystem::ResolveFont(const FString& Family, int32 Weight, bool bItalic)
+{
+	FFigmaBridgeFontFile File;
+	if (!FFigmaBridgeFontLibrary::FindSystemFont(Family, Weight, bItalic, File))
+	{
+		return nullptr;
+	}
+
+	// One font object per file, made once and never changed afterwards, so
+	// Slate's font cache never sees a composite font change under it.
+	const FString Key = FString::Printf(TEXT("%s#%d"), *File.Path, File.SubFaceIndex);
+	if (const TObjectPtr<UFont>* Existing = Fonts.Find(Key))
+	{
+		return Existing->Get();
+	}
+
+	UFont* Font = NewObject<UFont>(this);
+	Font->FontCacheType = EFontCacheType::Runtime;
+	FTypefaceEntry& Entry = Font->CompositeFont.DefaultTypeface.Fonts.AddDefaulted_GetRef();
+	Entry.Name = TEXT("Default");
+	Entry.Font = FFontData(File.Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad, File.SubFaceIndex);
+	Fonts.Add(Key, Font);
+	return Font;
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +409,14 @@ void UFigmaBridgeSubsystem::StoreTexture(const FString& Hash, const TArray<uint8
 		UE_LOG(LogFigmaBridge, Warning, TEXT("Asset %s could not be decoded as an image"), *Hash);
 		return;
 	}
+	// Pictures are drawn at any size in the UI: no streaming, no mip chain.
+	Texture->LODGroup = TEXTUREGROUP_UI;
+	Texture->NeverStream = true;
+	Texture->SRGB = true;
+	Texture->UpdateResource();
+
 	Textures.Add(Hash, Texture);
+	AssetBytes.Add(Hash, Bytes);
 	++AssetRevision;
 	OnDocumentChanged.Broadcast();
 }

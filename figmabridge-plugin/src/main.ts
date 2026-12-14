@@ -14,6 +14,15 @@
  * figma.ui.onmessage.
  */
 
+import {
+  ANCHOR_PLUGIN_DATA_KEY,
+  PANEL_NODE_TYPES,
+  changesAffectAnchor,
+  collectNodeIds,
+  findPanels,
+  isWithin,
+} from "./anchor";
+import type { NodeChangeLike, PanelLike } from "./anchor";
 import { extractDocument } from "./extractor";
 import { IRDocument } from "./ir-types";
 
@@ -33,14 +42,21 @@ const SELECTION_CHANGE_DEBOUNCE_MS = 300;
 type MainToUiMessage =
   | { type: "extraction"; reason: string; document: IRDocument }
   | { type: "image"; imageHash: string; bytes: Uint8Array }
+  | { type: "anchor"; name: string | null }
   | { type: "error"; message: string };
 
-type UiToMainMessage = { type: "request-full-sync" } | { type: "close" };
+type UiToMainMessage =
+  | { type: "request-full-sync" }
+  | { type: "anchor-selection" }
+  | { type: "clear-anchor" }
+  | { type: "close" };
+
+const UI_MESSAGE_TYPES = ["request-full-sync", "anchor-selection", "clear-anchor", "close"];
 
 function isUiToMainMessage(value: unknown): value is UiToMainMessage {
   if (typeof value !== "object" || value === null) return false;
   const v = value as { type?: unknown };
-  return v.type === "request-full-sync" || v.type === "close";
+  return typeof v.type === "string" && UI_MESSAGE_TYPES.indexOf(v.type) !== -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -85,11 +101,102 @@ function hasDocumentAccess(): boolean {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Anchor: a panel that stays the sync root whatever is selected
+// ---------------------------------------------------------------------------
+
+/** Id of the panel anchored on the current page, or null when following the selection. */
+let anchorId: string | null = null;
+/** Node ids in the last extraction of the anchor, to recognise deletions inside it. */
+let anchoredNodeIds: Set<string> = new Set();
+
+function notify(message: string): void {
+  try {
+    figma.notify(message);
+  } catch {
+    // Notifications are a courtesy; never let one break a sync.
+  }
+}
+
+/** Reads the anchor the current page remembers from an earlier run. */
+function loadAnchorForCurrentPage(): void {
+  try {
+    const stored = figma.currentPage.getPluginData(ANCHOR_PLUGIN_DATA_KEY);
+    anchorId = stored.length > 0 ? stored : null;
+  } catch {
+    anchorId = null;
+  }
+  anchoredNodeIds = new Set();
+}
+
+function setAnchor(node: SceneNode | null): void {
+  anchorId = node ? node.id : null;
+  anchoredNodeIds = new Set();
+  try {
+    figma.currentPage.setPluginData(ANCHOR_PLUGIN_DATA_KEY, anchorId ?? "");
+  } catch (err) {
+    reportError("Failed to remember the anchor", err);
+  }
+  postToUi({ type: "anchor", name: node ? node.name : null });
+}
+
+function isPanel(node: BaseNode): node is SceneNode {
+  return (PANEL_NODE_TYPES as readonly string[]).indexOf(node.type) !== -1;
+}
+
+/** The anchored node, or null if nothing is anchored or it no longer exists on this page. */
+async function resolveAnchor(): Promise<SceneNode | null> {
+  if (anchorId === null) return null;
+  try {
+    const node = await figma.getNodeByIdAsync(anchorId);
+    if (node && !node.removed && node.type !== "PAGE" && node.type !== "DOCUMENT" && isWithin(node, figma.currentPage.id)) {
+      return node as SceneNode;
+    }
+  } catch {
+    // Fall through: treat an unreadable anchor as gone.
+  }
+  setAnchor(null);
+  notify("FigmaBridge: the anchored panel is gone; following the selection again");
+  return null;
+}
+
+/** Anchors the single selected panel. Returns false (and says why) if that is not possible. */
+function anchorSelection(): boolean {
+  const selection = figma.currentPage.selection;
+  if (selection.length !== 1) {
+    notify("FigmaBridge: select exactly one frame to anchor");
+    return false;
+  }
+  if (!isPanel(selection[0])) {
+    notify("FigmaBridge: only frames, components, sections and groups can be anchored");
+    return false;
+  }
+  setAnchor(selection[0]);
+  notify(`FigmaBridge: anchored "${selection[0].name}"`);
+  return true;
+}
+
+/** Every anchorable panel on the current page. */
+function listPanels(): PanelLike[] {
+  try {
+    return figma.currentPage
+      .findAllWithCriteria({ types: PANEL_NODE_TYPES.slice() })
+      .map((node) => ({ id: node.id, name: node.name }));
+  } catch (err) {
+    reportError("Failed to list panels", err);
+    return [];
+  }
+}
+
 /**
- * Picks the extraction root: the current selection if non-empty, otherwise
- * the whole current page.
+ * Picks the extraction root: the anchored panel if there is one, otherwise
+ * the current selection if it is a single node, otherwise the whole page.
  */
-function pickExtractionRoot(): BaseNode {
+async function pickExtractionRoot(): Promise<BaseNode> {
+  const anchor = await resolveAnchor();
+  if (anchor) {
+    return anchor;
+  }
   try {
     const selection = figma.currentPage.selection;
     if (selection && selection.length === 1) {
@@ -136,8 +243,12 @@ async function runExtractionAndNotify(reason: string): Promise<void> {
   }
 
   try {
-    const root = pickExtractionRoot();
-    const { document, imageHashes } = await extractDocument(root);
+    const root = await pickExtractionRoot();
+    const { document, imageHashes, rasters } = await extractDocument(root);
+    rasters.forEach((bytes, key) => postToUi({ type: "image", imageHash: key, bytes }));
+    if (anchorId !== null && root.id === anchorId) {
+      anchoredNodeIds = collectNodeIds(document.root);
+    }
     // Images go first so the UI can resolve the document's image hashes
     // into assets by the time the document itself arrives.
     await deliverImages(imageHashes);
@@ -185,8 +296,12 @@ function scheduleSelectionOrPageChangeExtraction(reason: string): void {
 /** The page whose "nodechange" events are currently being listened to. */
 let watchedPage: PageNode | null = null;
 
-function onNodeChange(): void {
+function onNodeChange(event: { nodeChanges: readonly NodeChangeLike[] }): void {
   try {
+    // With a panel anchored, edits elsewhere on the page are not ours to push.
+    if (anchorId !== null && event && event.nodeChanges && !changesAffectAnchor(event.nodeChanges, anchorId, anchoredNodeIds)) {
+      return;
+    }
     scheduleDocumentChangeExtraction();
   } catch (err) {
     reportError("nodechange handler failed", err);
@@ -223,6 +338,8 @@ function registerFigmaEventHandlers(): void {
     figma.on("currentpagechange", () => {
       try {
         watchCurrentPage();
+        // Each page remembers its own anchor.
+        loadAnchorForCurrentPage();
         scheduleSelectionOrPageChangeExtraction("currentpagechange");
       } catch (err) {
         reportError("currentpagechange handler failed", err);
@@ -235,6 +352,8 @@ function registerFigmaEventHandlers(): void {
   try {
     figma.on("selectionchange", () => {
       try {
+        // An anchored panel stays the sync root whatever is selected.
+        if (anchorId !== null) return;
         scheduleSelectionOrPageChangeExtraction("selectionchange");
       } catch (err) {
         reportError("selectionchange handler failed", err);
@@ -273,6 +392,16 @@ function registerUiMessageHandler(): void {
         return;
       }
 
+      if (msg.type === "anchor-selection" || msg.type === "clear-anchor") {
+        const changed = msg.type === "anchor-selection" ? anchorSelection() : (setAnchor(null), true);
+        if (changed) {
+          runExtractionAndNotify(msg.type === "anchor-selection" ? "anchored" : "anchor cleared").catch((err) => {
+            reportError("Unhandled error during extraction after an anchor change", err);
+          });
+        }
+        return;
+      }
+
       if (msg.type === "close") {
         try {
           figma.closePlugin();
@@ -291,7 +420,34 @@ function registerUiMessageHandler(): void {
 // Entry point
 // ---------------------------------------------------------------------------
 
-function main(): void {
+/**
+ * Applies a menu command before the UI opens. Every command then carries on
+ * into the normal panel, so "Anchor panel by name" leaves the plugin running
+ * and syncing the panel it anchored.
+ */
+async function applyCommand(command: string, parameters: ParameterValues | undefined): Promise<void> {
+  if (command === "anchor-selection") {
+    anchorSelection();
+  } else if (command === "clear-anchor") {
+    setAnchor(null);
+    notify("FigmaBridge: anchor cleared; following the selection");
+  } else if (command === "anchor-by-name") {
+    const picked = parameters ? (parameters.panel as PanelLike | string | undefined) : undefined;
+    // A suggestion carries the node id; typed text is matched by name.
+    const id = typeof picked === "string" ? (findPanels(listPanels(), picked, 1)[0] || { id: "" }).id : picked ? picked.id : "";
+    const node = id ? await figma.getNodeByIdAsync(id) : null;
+    if (node && !node.removed && isPanel(node)) {
+      setAnchor(node);
+      notify(`FigmaBridge: anchored "${node.name}"`);
+    } else {
+      notify("FigmaBridge: no panel with that name on this page");
+    }
+  }
+}
+
+async function main(command: string, parameters: ParameterValues | undefined): Promise<void> {
+  loadAnchorForCurrentPage();
+
   try {
     figma.showUI(__html__, { width: UI_WIDTH, height: UI_HEIGHT });
   } catch (err) {
@@ -301,6 +457,12 @@ function main(): void {
     return;
   }
 
+  try {
+    await applyCommand(command, parameters);
+  } catch (err) {
+    reportError(`Command "${command}" failed`, err);
+  }
+
   registerUiMessageHandler();
   registerFigmaEventHandlers();
 
@@ -308,10 +470,36 @@ function main(): void {
   // attach its message listener. A microtask/short delay avoids a race
   // where postMessage fires before the iframe's script has executed.
   setTimeout(() => {
-    runExtractionAndNotify("initial").catch((err) => {
-      reportError("Unhandled error during initial extraction", err);
-    });
+    resolveAnchor()
+      .then((anchor) => {
+        postToUi({ type: "anchor", name: anchor ? anchor.name : null });
+        return runExtractionAndNotify("initial");
+      })
+      .catch((err) => {
+        reportError("Unhandled error during initial extraction", err);
+      });
   }, 0);
 }
 
-main();
+// Suggestions for the "Panel" parameter of "Anchor panel by name".
+figma.parameters.on("input", ({ key, query, result }: ParameterInputEvent) => {
+  if (key !== "panel") {
+    result.setSuggestions([]);
+    return;
+  }
+  const matches = findPanels(listPanels(), query);
+  if (matches.length === 0) {
+    result.setError("No frame with that name on this page");
+    return;
+  }
+  result.setSuggestions(matches.map((panel) => ({ name: panel.name, data: { id: panel.id, name: panel.name } })));
+});
+
+// "run" fires for every launch: at once for plain commands, and after the
+// parameter has been entered for "Anchor panel by name".
+figma.on("run", ({ command, parameters }: RunEvent) => {
+  main(command, parameters).catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error("[FigmaBridge/main] start-up failed:", err);
+  });
+});

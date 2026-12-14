@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import jsonSchema from "../../figmabridge-core/FigmaBridgeIR.v1.json";
 import { validateIRDocument } from "../../figmabridge-core/src";
-import { extractDocument, fontWeightFromStyleName } from "../src/extractor";
+import { containsEmoji, extractDocument, fontWeightFromStyleName } from "../src/extractor";
+import type { ExtractionResult } from "../src/extractor";
 import type { IRDocument, IRNode } from "../src/ir-types";
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -96,7 +97,7 @@ function installFigma(page: FakeNode, overrides: Record<string, unknown> = {}): 
   });
 }
 
-async function extract(root: FakeNode): Promise<{ document: IRDocument; imageHashes: string[] }> {
+async function extract(root: FakeNode): Promise<ExtractionResult> {
   const result = await extractDocument(root as unknown as BaseNode);
   // Whatever goes in, valid IR must come out.
   const wire = JSON.parse(JSON.stringify(result.document));
@@ -409,6 +410,105 @@ describe("extractDocument", () => {
     expect(find(document.root, "Rule").vector?.svgPath).toBe("M0 0L5 0");
     expect(find(document.root, "Union").children).toEqual([]);
     expect(() => find(document.root, "Operand")).toThrow();
+  });
+
+  it("sends a picture for a vector shape and for text with emoji, and for nothing else", async () => {
+    const exported: string[] = [];
+    const exportAsync = (name: string) => async (settings: unknown) => {
+      exported.push(`${name}:${JSON.stringify(settings)}`);
+      return new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    };
+    const frame = node("FRAME", { name: "Card", exportAsync: exportAsync("Card") }, [
+      node("ELLIPSE", { name: "Icon", fillGeometry: [], strokeGeometry: [], exportAsync: exportAsync("Icon") }),
+      text({ name: "Plain", characters: "Play", exportAsync: exportAsync("Plain") }),
+      text({ name: "Emoji", characters: "Level up \u{1F680}", exportAsync: exportAsync("Emoji") }),
+      node("RECTANGLE", { name: "Box", exportAsync: exportAsync("Box") }),
+    ]);
+    installFigma(node("PAGE", {}, [frame]));
+
+    const { document, rasters } = await extract(frame);
+
+    const icon = find(document.root, "Icon").image;
+    const emoji = find(document.root, "Emoji").image;
+    expect(icon).toMatchObject({ scaleMode: "STRETCH" });
+    expect(emoji).toMatchObject({ scaleMode: "STRETCH" });
+    expect(find(document.root, "Plain").image).toBeUndefined();
+    expect(find(document.root, "Box").image).toBeUndefined();
+    expect(find(document.root, "Card").image).toBeUndefined();
+
+    // The text itself still travels, for receivers that can draw it.
+    expect(find(document.root, "Emoji").text?.characters).toBe("LEVEL UP \u{1F680}".replace("LEVEL UP", "Level up"));
+
+    expect(Array.from(rasters.keys()).sort()).toEqual([icon!.imageHash, emoji!.imageHash].sort());
+    expect(exported.map((entry) => entry.split(":")[0]).sort()).toEqual(["Emoji", "Icon"]);
+    expect(exported.find((entry) => entry.startsWith("Icon"))).toContain('"format":"PNG"');
+    expect(exported.find((entry) => entry.startsWith("Icon"))).toContain('"value":2');
+  });
+
+  it("does not render a picture again until the node changes", async () => {
+    let renders = 0;
+    const icon = node("ELLIPSE", {
+      name: "Icon",
+      fills: [solid(1, 0, 0)],
+      fillGeometry: [],
+      strokeGeometry: [],
+      exportAsync: async () => {
+        renders += 1;
+        return new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+      },
+    });
+    const frame = node("FRAME", { name: "Card" }, [icon]);
+    installFigma(node("PAGE", {}, [frame]));
+
+    const first = await extract(frame);
+    const firstKey = find(first.document.root, "Icon").image!.imageHash;
+    expect(first.rasters.size).toBe(1);
+
+    // Moving the icon does not change how it looks.
+    icon.x = 40;
+    const second = await extract(frame);
+    expect(renders).toBe(1);
+    expect(second.rasters.size).toBe(0);
+    expect(find(second.document.root, "Icon").image!.imageHash).toBe(firstKey);
+
+    // Recolouring it does.
+    icon.fills = [solid(0, 0, 1)];
+    const third = await extract(frame);
+    expect(renders).toBe(2);
+    expect(third.rasters.size).toBe(1);
+    expect(find(third.document.root, "Icon").image!.imageHash).not.toBe(firstKey);
+  });
+
+  it("carries on without a picture when a node cannot be rendered", async () => {
+    const frame = node("FRAME", { name: "Card" }, [
+      node("ELLIPSE", {
+        name: "Broken",
+        fillGeometry: [],
+        strokeGeometry: [],
+        exportAsync: async () => {
+          throw new Error("export failed");
+        },
+      }),
+      node("ELLIPSE", { name: "Flat", height: 0, fillGeometry: [], strokeGeometry: [], exportAsync: async () => new Uint8Array(4) }),
+    ]);
+    installFigma(node("PAGE", {}, [frame]));
+
+    const { document, rasters } = await extract(frame);
+
+    expect(find(document.root, "Broken").image).toBeUndefined();
+    expect(find(document.root, "Flat").image).toBeUndefined();
+    expect(rasters.size).toBe(0);
+  });
+
+  it("recognises emoji and pictographs but not ordinary text", () => {
+    expect(containsEmoji("Level up \u{1F680}")).toBe(true);
+    expect(containsEmoji("❤️")).toBe(true);
+    expect(containsEmoji("\u{1F1EE}\u{1F1F9}")).toBe(true);
+    expect(containsEmoji("⭐ 4.8")).toBe(true);
+    expect(containsEmoji("Play")).toBe(false);
+    expect(containsEmoji("Prezzo: 12,50 € – è già scontato")).toBe(false);
+    expect(containsEmoji("日本語")).toBe(false);
+    expect(containsEmoji("")).toBe(false);
   });
 
   it("rebases the children of a group onto the group", async () => {

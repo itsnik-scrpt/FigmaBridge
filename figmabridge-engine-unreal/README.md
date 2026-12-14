@@ -48,6 +48,35 @@ Build Tools), because the plugin is compiled on your machine.
 The line under the status shows what each update cost, for example
 `last update built 3 widgets, kept 12`.
 
+### Import the design into the project
+
+Press **Import to project** in the FigmaBridge tab. It saves the design
+under `/Game/FigmaBridge/<Design name>/`:
+
+| Asset | What it is |
+|---|---|
+| `WBP_<Design>` | A Widget Blueprint laid out like the design, with widgets named after your layers. It opens when the import finishes |
+| `Textures/T_*` | Every image, icon and emoji picture, set up for UI: UI texture group, no mipmaps, `UserInterface2D` compression, transparency kept |
+| `Fonts/FF_*`, `Fonts/Font_*` | A Font Face (with the font file embedded) and a Font for every font face the design uses |
+
+Importing the same design again updates those assets in place.
+
+**Fonts.** Figma uses its own copies of Google fonts, so a font that looks
+fine in Figma is often not installed in Windows. The importer looks for
+font files in a `Fonts` folder next to the `.uproject` first, then in the
+fonts installed in Windows. To get Inter, for example, download it and put
+`Inter-Regular.ttf`, `Inter-SemiBold.ttf` and so on in
+`figmabridge-engine-unreal/Fonts/`. A font it cannot find is reported in the
+import notification, and the engine's default font is used instead.
+
+### Icons and emoji
+
+Unreal's text and brushes cannot draw vector shapes or colour emoji, so the
+Figma plugin sends a transparent picture of each icon (vector shape) and of
+each text layer that contains an emoji, rendered by Figma at twice its size.
+The receiver draws those pictures in place of the shape or text, and the
+importer saves them as UI textures.
+
 ### In your own UI
 
 Add the **FigmaBridge Design** widget (palette category *FigmaBridge*) to a
@@ -72,10 +101,15 @@ this passed:
 - every shared fixture in `fixtures/patch` gives the expected document,
 - it connected to the daemon and completed the handshake,
 - if the daemon holds a design, the widget tree was built from it, and a
-  second refresh of the unchanged design rebuilt nothing.
+  second refresh of the unchanged design rebuilt nothing,
+- with `-Import`, the design was imported into the project and the Widget
+  Blueprint compiles.
 
-Options: `-Host=`, `-Port=`, `-Seconds=` (how long to wait, default 10) and
-`-NoConnect` (fixtures only).
+Options: `-Host=`, `-Port=`, `-Seconds=` (how long to wait, default 10),
+`-NoConnect` (fixtures only) and `-Import`.
+
+The probe needs the editor to be closed: Unreal will not compile the plugin
+while Live Coding is running in an open editor.
 
 ## How the design is mapped
 
@@ -89,7 +123,9 @@ Options: `-Host=`, `-Port=`, `-Seconds=` (how long to wait, default 10) and
 | Padding and item spacing | Border padding and slot padding |
 | Fill, stroke, corner radius | A rounded-box brush on a Border |
 | Image fill | The same brush with the image as its texture |
-| Text | Text Block: size, weight, italic, colour, alignment, case, letter spacing, wrapping |
+| Vector shape (icon) | A Border showing the picture Figma rendered of it |
+| Text | Text Block in the design's font: size, weight, italic, colour, alignment, case, letter spacing, wrapping |
+| Text with emoji | A Border showing the picture Figma rendered of it |
 | Opacity | Render opacity |
 
 Updates are incremental. Applying a patch produces a document that shares
@@ -98,10 +134,13 @@ subtree did not change is kept and only re-attached to its parent.
 
 ## Not done yet
 
-- **Vector shapes** are not drawn; they keep their size as empty space.
+- **Icons and emoji are pictures**, so their colour cannot be changed in
+  Unreal, and text with an emoji cannot be edited there.
 - **Gradients** are drawn as a flat colour, using the first stop.
-- **Fonts**: the engine's default font is used, so text can wrap differently.
-  Line height and vertical text alignment are ignored.
+- **Fonts**: a font that is neither in the project's `Fonts` folder nor
+  installed falls back to the engine's default font, so text can wrap
+  differently. Line height and vertical text alignment are ignored. Font
+  lookup only works on Windows.
 - **Shadows and blurs**, blend modes, and strokes aligned outside or centred
   (all strokes are drawn inside) are ignored.
 - **Image scale modes** are ignored: images stretch to the node.

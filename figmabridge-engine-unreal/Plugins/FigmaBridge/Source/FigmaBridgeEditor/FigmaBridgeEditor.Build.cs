@@ -8,6 +8,7 @@ public class FigmaBridgeEditor : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
+			"AssetRegistry",
 			"Core",
 			"CoreUObject",
 			"Engine",
@@ -18,6 +19,7 @@ public class FigmaBridgeEditor : ModuleRules
 			"Slate",
 			"SlateCore",
 			"UMG",
+			"UMGEditor",
 			"UnrealEd",
 			"WorkspaceMenuStructure"
 		});

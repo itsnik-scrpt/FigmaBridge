@@ -9,7 +9,10 @@
  *
  *   UnrealEditor-Cmd.exe <project>.uproject -run=FigmaBridgeProbe
  *       [-Host=127.0.0.1] [-Port=4300] [-Seconds=10]
- *       [-Fixtures=<repo>/fixtures/patch] [-NoConnect]
+ *       [-Fixtures=<repo>/fixtures/patch] [-NoConnect] [-Import]
+ *
+ * -Import also saves the received design into the project, as the
+ * "Import to project" button does, and checks the Widget Blueprint compiles.
  *
  * With -Fixtures it applies every shared JSON Patch fixture and compares the
  * result with the expected document. Unless -NoConnect is given it then

@@ -11,13 +11,8 @@ class UBorder;
 class UFigmaBridgeSubsystem;
 
 /**
- * Builds the current FigmaBridge document as a tree of UMG widgets and keeps
- * it up to date.
- *
- * Mapping: auto-layout frames become horizontal / vertical / wrap boxes,
- * frames without auto-layout become canvas panels with absolutely placed
- * children, fixed sizes become size boxes, fills, strokes and corner radii
- * become a rounded-box border brush, text becomes a text block.
+ * Shows the current FigmaBridge document as a live tree of UMG widgets
+ * (built by FFigmaBridgeWidgetBuilder) and keeps it up to date.
  *
  * Updates are incremental. A patched document shares every untouched node
  * object with the previous one (see FFigmaBridgeJsonPatch), so the widget of
@@ -55,16 +50,7 @@ private:
 	};
 
 	void EnsureHost();
-	UWidget* BuildNode(const TSharedPtr<FJsonObject>& Node);
-	UWidget* BuildContainer(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout);
-	UWidget* BuildText(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout);
 	void KeepSubtree(const TSharedPtr<FJsonObject>& Node);
-
-	template <typename WidgetType>
-	WidgetType* NewWidget()
-	{
-		return NewObject<WidgetType>(this);
-	}
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Host;

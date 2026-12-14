@@ -1,9 +1,15 @@
 #include "CoreMinimal.h"
 
+#include "FigmaBridgeImporter.h"
 #include "FigmaBridgeSubsystem.h"
 #include "FigmaBridgeView.h"
 
+#include "Editor.h"
 #include "Engine/Engine.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "Subsystems/AssetEditorSubsystem.h"
+#include "WidgetBlueprint.h"
+#include "Widgets/Notifications/SNotificationList.h"
 #include "Framework/Docking/TabManager.h"
 #include "Modules/ModuleManager.h"
 #include "Styling/AppStyle.h"
@@ -68,6 +74,15 @@ public:
 					SNew(SButton)
 					.Text(this, &SFigmaBridgePanel::GetConnectText)
 					.OnClicked(this, &SFigmaBridgePanel::HandleConnectClicked)
+				]
+
+				+ SHorizontalBox::Slot().AutoWidth().Padding(4.0f, 0.0f)
+				[
+					SNew(SButton)
+					.Text(LOCTEXT("Import", "Import to project"))
+					.ToolTipText(LOCTEXT("ImportTip", "Save the design as a Widget Blueprint, with its images as UI textures and its fonts as font assets, under /Game/FigmaBridge."))
+					.IsEnabled_Lambda([]() { const UFigmaBridgeSubsystem* Bridge = GetBridge(); return Bridge && Bridge->GetDocument().IsValid(); })
+					.OnClicked(this, &SFigmaBridgePanel::HandleImportClicked)
 				]
 
 				+ SHorizontalBox::Slot().AutoWidth().Padding(4.0f, 0.0f)
@@ -172,6 +187,36 @@ private:
 			else
 			{
 				Bridge->Disconnect();
+			}
+		}
+		return FReply::Handled();
+	}
+
+	FReply HandleImportClicked()
+	{
+		UFigmaBridgeSubsystem* Bridge = GetBridge();
+		if (!Bridge)
+		{
+			return FReply::Handled();
+		}
+		const FFigmaBridgeImportResult Result = FFigmaBridgeImporter::Import(*Bridge);
+
+		FNotificationInfo Info(FText::FromString(Result.Describe()));
+		Info.ExpireDuration = 8.0f;
+		Info.bUseSuccessFailIcons = true;
+		FSlateNotificationManager::Get().AddNotification(Info)->SetCompletionState(
+			Result.WidgetBlueprint ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
+
+		if (Result.WidgetBlueprint && GEditor)
+		{
+			// Show the new assets, and open the widget for editing.
+			UObject* Asset = Result.WidgetBlueprint;
+			TArray<UObject*> Assets;
+			Assets.Add(Asset);
+			GEditor->SyncBrowserToObjects(Assets);
+			if (UAssetEditorSubsystem* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>())
+			{
+				Editors->OpenEditorForAsset(Asset);
 			}
 		}
 		return FReply::Handled();

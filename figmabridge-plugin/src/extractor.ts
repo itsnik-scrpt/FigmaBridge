@@ -60,6 +60,12 @@ export interface ExtractionResult {
   document: IRDocument;
   /** Figma image hashes referenced anywhere in `document`. */
   imageHashes: string[];
+  /**
+   * Pictures rendered during this extraction (icons, emoji text), by the key
+   * that stands in for an image hash in `document`. Only newly rendered
+   * pictures are listed; an unchanged node keeps the key it had before.
+   */
+  rasters: Map<string, Uint8Array>;
 }
 
 // ---------------------------------------------------------------------------
@@ -717,6 +723,68 @@ async function readComponentKey(node: SceneNode): Promise<string | undefined> {
   return undefined;
 }
 
+// ---------------------------------------------------------------------------
+// Pre-rendered pictures (icons, emoji)
+// ---------------------------------------------------------------------------
+
+/** Pictures are rendered at twice the node's size so they stay sharp when scaled up. */
+const RASTER_SCALE = 2;
+
+/**
+ * Emoji and pictographs: characters that game-engine text renderers
+ * typically cannot draw (no colour glyph support, or no glyph at all).
+ * Written as explicit ranges because the bundle targets ES2017, which has no
+ * Unicode property escapes.
+ */
+const EMOJI_PATTERN =
+  /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]/u;
+
+/** True if `text` contains an emoji or pictograph. */
+export function containsEmoji(text: string): boolean {
+  return EMOJI_PATTERN.test(text);
+}
+
+/** Node id -> what was last rendered for it, so an unchanged node is not rendered again. */
+const rasterCache = new Map<string, { signature: string; key: string }>();
+let rasterCounter = 0;
+/** Pictures rendered during the extraction in progress, by image key. */
+let pendingRasters = new Map<string, Uint8Array>();
+
+/**
+ * Renders `node` to a transparent PNG and returns the key the picture is
+ * filed under, or null if the node cannot be rendered. The key stands in for
+ * a Figma image hash until the UI thread replaces it with the SHA-256.
+ */
+async function rasterize(node: SceneNode, irNode: IRNode): Promise<string | null> {
+  const width = irNode.layout.width.value;
+  const height = irNode.layout.height.value;
+  if (typeof node.exportAsync !== "function" || width < 1 || height < 1) {
+    return null;
+  }
+  // Everything that changes how the node looks; its position does not.
+  const signature = JSON.stringify([irNode.style, irNode.text, irNode.vector, width, height]);
+  const cached = rasterCache.get(node.id);
+  if (cached && cached.signature === signature) {
+    return cached.key;
+  }
+  try {
+    const bytes = await node.exportAsync({
+      format: "PNG",
+      constraint: { type: "SCALE", value: RASTER_SCALE },
+      // Keep a text node's own box, so the picture lines up with the layout.
+      useAbsoluteBounds: node.type === "TEXT",
+    });
+    rasterCounter += 1;
+    const key = `raster:${node.id}:${rasterCounter}`;
+    rasterCache.set(node.id, { signature, key });
+    pendingRasters.set(key, bytes);
+    return key;
+  } catch (err) {
+    logError(`Failed to render node ${node.id} ("${node.name}") as a picture`, err);
+    return null;
+  }
+}
+
 async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<IRNode | null> {
   const style = extractStyle(node, imageHashes);
   const image = findImageRef(style);
@@ -760,6 +828,13 @@ async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<I
   }
   if (image) {
     irNode.image = image;
+  } else if (type === "VECTOR" || (irNode.text && containsEmoji(irNode.text.characters))) {
+    // Shapes and colour emoji are beyond what most engine UI toolkits can
+    // draw, so they also travel as a picture rendered by Figma.
+    const key = await rasterize(node, irNode);
+    if (key) {
+      irNode.image = { imageHash: key, scaleMode: "STRETCH" };
+    }
   }
   const componentKey = await readComponentKey(node);
   if (componentKey) {
@@ -885,6 +960,7 @@ function buildPageRoot(page: BaseNode, children: IRNode[]): IRNode {
  */
 export async function extractDocument(root: BaseNode): Promise<ExtractionResult> {
   const imageHashes = new Set<string>();
+  pendingRasters = new Map();
   let irRoot: IRNode | null = null;
 
   if (root.type !== "PAGE" && root.type !== "DOCUMENT") {
@@ -924,5 +1000,7 @@ export async function extractDocument(root: BaseNode): Promise<ExtractionResult>
     assets: [],
   };
 
-  return { document, imageHashes: Array.from(imageHashes) };
+  const rasters = pendingRasters;
+  pendingRasters = new Map();
+  return { document, imageHashes: Array.from(imageHashes), rasters };
 }

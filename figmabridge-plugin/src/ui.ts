@@ -22,7 +22,14 @@ const MAX_LOG_ENTRIES = 50;
 type MainToUiMessage =
   | { type: "extraction"; reason: string; document: IRDocument }
   | { type: "image"; imageHash: string; bytes: Uint8Array }
+  | { type: "anchor"; name: string | null }
   | { type: "error"; message: string };
+
+type UiToMainMessage =
+  | { type: "request-full-sync" }
+  | { type: "anchor-selection" }
+  | { type: "clear-anchor" }
+  | { type: "close" };
 
 type LogLevel = "info" | "success" | "error";
 
@@ -41,8 +48,9 @@ function byId<T extends HTMLElement>(id: string): T {
 const statusDot = byId("statusDot");
 const statusText = byId("statusText");
 const syncBtn = byId<HTMLButtonElement>("syncBtn");
-const closeBtn = byId<HTMLButtonElement>("closeBtn");
 const autoReconnectToggle = byId<HTMLInputElement>("autoReconnectToggle");
+const anchorText = byId("anchorText");
+const anchorBtn = byId<HTMLButtonElement>("anchorBtn");
 const ackBanner = byId("ackBanner");
 const logPanel = byId("logPanel");
 const queueInfo = byId("queueInfo");
@@ -61,7 +69,18 @@ function timeLabel(): string {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
+/** The newest log line, so a repeat of it can be counted instead of added again. */
+let lastLog: { message: string; level: LogLevel; time: HTMLElement; count: HTMLElement; repeats: number } | null = null;
+
 function log(message: string, level: LogLevel = "info"): void {
+  if (lastLog && lastLog.message === message && lastLog.level === level && lastLog.time.isConnected) {
+    lastLog.repeats += 1;
+    lastLog.time.textContent = timeLabel();
+    lastLog.count.textContent = `×${lastLog.repeats}`;
+    lastLog.count.hidden = false;
+    return;
+  }
+
   const entry = document.createElement("div");
   entry.className = `log-entry ${level}`;
   const time = document.createElement("span");
@@ -69,7 +88,12 @@ function log(message: string, level: LogLevel = "info"): void {
   time.textContent = timeLabel();
   entry.appendChild(time);
   entry.appendChild(document.createTextNode(message));
+  const count = document.createElement("span");
+  count.className = "log-count";
+  count.hidden = true;
+  entry.appendChild(count);
   logPanel.appendChild(entry);
+  lastLog = { message, level, time, count, repeats: 1 };
   while (logPanel.childElementCount > MAX_LOG_ENTRIES) {
     logPanel.removeChild(logPanel.firstElementChild as Element);
   }
@@ -190,6 +214,8 @@ window.onmessage = (event: MessageEvent) => {
       } else {
         log(`Skipped an image in an unsupported format (${message.imageHash.slice(0, 8)})`, "error");
       }
+    } else if (message.type === "anchor") {
+      showAnchor(message.name);
     } else if (message.type === "extraction") {
       latestDocument = message.document;
       sendDocument(message.reason);
@@ -201,16 +227,35 @@ window.onmessage = (event: MessageEvent) => {
   }
 };
 
-function postToMain(message: { type: "request-full-sync" } | { type: "close" }): void {
+function postToMain(message: UiToMainMessage): void {
   parent.postMessage({ pluginMessage: message }, "*");
 }
+
+/** Name of the anchored panel, or null while the plugin follows the selection. */
+let anchoredName: string | null = null;
+
+function showAnchor(name: string | null): void {
+  if (name !== anchoredName) {
+    log(name !== null ? `Anchored "${name}": only edits inside it are synced` : "Anchor cleared: following the selection", "info");
+  }
+  anchoredName = name;
+  anchorText.textContent = name !== null ? `Anchored: ${name}` : "Syncing: the selection, or the whole page";
+  anchorText.className = name !== null ? "anchor-text anchored" : "anchor-text";
+  anchorBtn.textContent = name !== null ? "Clear anchor" : "Anchor selection";
+  anchorBtn.title = name !== null
+    ? "Go back to syncing whatever is selected"
+    : "Keep syncing the selected frame, whatever is selected later";
+}
+
+anchorBtn.addEventListener("click", () => {
+  postToMain({ type: anchoredName !== null ? "clear-anchor" : "anchor-selection" });
+});
 
 syncBtn.addEventListener("click", () => {
   postToMain({ type: "request-full-sync" });
   log("Requested a fresh extraction", "info");
 });
 
-closeBtn.addEventListener("click", () => postToMain({ type: "close" }));
 
 autoReconnectToggle.addEventListener("change", () => {
   if (autoReconnectToggle.checked) {

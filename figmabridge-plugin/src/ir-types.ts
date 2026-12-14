@@ -396,7 +396,13 @@ export interface IRNode {
   text?: IRText;
   /** Present when type === "VECTOR". */
   vector?: IRVector;
-  /** Present when type === "IMAGE". */
+  /**
+   * Present when type === "IMAGE". May also be present on a "VECTOR" node,
+   * or on a "TEXT" node containing emoji: there it is a transparent picture
+   * of the node as the design tool renders it, for receivers that cannot
+   * draw the shape or the glyphs themselves. Receivers that can should
+   * ignore it on those nodes.
+   */
   image?: IRImageRef;
   /** Present when type === "COMPONENT" or "INSTANCE"; identifies the source component. */
   componentKey?: string;
