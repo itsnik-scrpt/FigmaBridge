@@ -83,6 +83,10 @@ void UFigmaBridgeView::Refresh()
 	FFigmaBridgeBuildContext Context;
 	Context.Outer = this;
 	Context.FindTexture = [Bound](const FString& Hash) { return Bound ? Bound->FindTexture(Hash) : nullptr; };
+	Context.MakeTexture = [Bound](const FFigmaBridgePixels& Pixels) -> UTexture2D*
+	{
+		return Bound ? Bound->GetGeneratedTexture(Pixels) : nullptr;
+	};
 	Context.FindFont = [Bound](const FString& Family, int32 Weight, bool bItalic) -> const UObject*
 	{
 		return Bound ? Bound->ResolveFont(Family, Weight, bItalic) : nullptr;

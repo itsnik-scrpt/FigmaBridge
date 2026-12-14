@@ -6,6 +6,9 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
+#include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/Spacer.h"
@@ -198,6 +201,18 @@ namespace
 		}
 
 		FLinearColor FillColor;
+		FFigmaBridgePixels Gradient;
+		if (ImageHash.IsEmpty() && Context.MakeTexture && FFigmaBridgeProcedural::RenderGradient(Fill, Size, Gradient))
+		{
+			if (UTexture2D* Texture = Context.MakeTexture(Gradient))
+			{
+				// Drawn as a texture inside the rounded box, so corners stay round.
+				Brush.SetResourceObject(Texture);
+				Brush.SetImageSize(Size);
+				Brush.TintColor = FSlateColor(FLinearColor::White);
+				return Brush;
+			}
+		}
 		if (!ImageHash.IsEmpty())
 		{
 			if (UTexture2D* Texture = Context.FindTexture ? Context.FindTexture(ImageHash) : nullptr)
@@ -316,9 +331,16 @@ UObject* FFigmaBridgeWidgetBuilder::NewWidgetObject(UClass* Class, const TShared
 	FName Name = NAME_None;
 	if (Context.bNameWidgets && Node.IsValid())
 	{
-		Name = MakeUniqueObjectName(Context.Outer, Class, FName(*(SanitizeName(Str(Node, TEXT("name"))) + Suffix)));
+		Name = Context.NameFor
+			? Context.NameFor(Node, FString(Suffix), Class)
+			: MakeUniqueObjectName(Context.Outer, Class, FName(*(SanitizeName(Str(Node, TEXT("name"))) + Suffix)));
 	}
 	return NewObject<UObject>(Context.Outer, Class, Name, Context.Flags);
+}
+
+FString FFigmaBridgeWidgetBuilder::SanitizeWidgetName(const FString& Name)
+{
+	return SanitizeName(Name);
 }
 
 template <typename WidgetType>
@@ -341,8 +363,27 @@ UWidget* FFigmaBridgeWidgetBuilder::Build(const TSharedPtr<FJsonObject>& Node)
 		}
 	}
 
-	const TSharedPtr<FJsonObject> Layout = Obj(Node, TEXT("layout"));
 	const FString Type = Str(Node, TEXT("type"));
+	if (Depth > 0 && Type == TEXT("INSTANCE") && Context.BuildInstance)
+	{
+		if (UWidget* Instance = Context.BuildInstance(Node))
+		{
+			if (Context.Built)
+			{
+				Context.Built(Node, Instance);
+			}
+			return Instance;
+		}
+	}
+
+	struct FDepthScope
+	{
+		int32& Value;
+		explicit FDepthScope(int32& InValue) : Value(InValue) { ++Value; }
+		~FDepthScope() { --Value; }
+	} DepthScope(Depth);
+
+	const TSharedPtr<FJsonObject> Layout = Obj(Node, TEXT("layout"));
 	const bool bIsText = Type == TEXT("TEXT") && Obj(Node, TEXT("text")).IsValid();
 
 	// Shapes, and text with emoji, arrive with a picture of themselves. Use
@@ -355,6 +396,30 @@ UWidget* FFigmaBridgeWidgetBuilder::Build(const TSharedPtr<FJsonObject>& Node)
 	}
 
 	UWidget* Built = bIsText && !Picture ? BuildText(Node, Layout) : BuildContainer(Node, Layout, Picture, Inherited);
+
+	// A clickable text (a link such as "Shop") becomes a bare button around the text.
+	if (bIsText && !Picture && Str(Node, TEXT("role")) == TEXT("BUTTON"))
+	{
+		FSlateBrush Clear;
+		Clear.DrawAs = ESlateBrushDrawType::NoDrawType;
+		FSlateBrush Wash;
+		Wash.DrawAs = ESlateBrushDrawType::RoundedBox;
+		Wash.OutlineSettings = FSlateBrushOutlineSettings(4.0f);
+		Wash.TintColor = FSlateColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.06f));
+		FButtonStyle Style;
+		Style.SetNormal(Clear).SetHovered(Wash).SetPressed(Wash).SetDisabled(Clear)
+			.SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
+		UButton* Button = NewWidget<UButton>(Node, TEXT("_Button"));
+		Button->SetStyle(Style);
+		if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(Button->SetContent(Built)))
+		{
+			ButtonSlot->SetPadding(FMargin(0.0f));
+			ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
+			ButtonSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+		Built = Button;
+	}
+
 	Built->SetRenderOpacity(static_cast<float>(FMath::Clamp(Num(Node, TEXT("opacity"), 1.0), 0.0, 1.0)));
 
 	if (Context.Built)
@@ -592,11 +657,26 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 	UWidget* Surface = nullptr;
 	if (Str(Node, TEXT("role")) == TEXT("BUTTON"))
 	{
+		// Hovered, pressed and disabled come from the component's variants
+		// when the design has them, and are derived from the normal look otherwise.
+		const TSharedPtr<FJsonObject> States = Obj(Node, TEXT("stateStyles"));
+		auto StateBrush = [&](const TCHAR* Key, EShade Fallback) -> FSlateBrush
+		{
+			const TSharedPtr<FJsonObject> StateStyle = Picture ? nullptr : Obj(States, Key);
+			if (!StateStyle.IsValid())
+			{
+				return Shade(Brush, Fallback);
+			}
+			TSharedPtr<FJsonObject> Variant = MakeShared<FJsonObject>();
+			Variant->Values = Node->Values;
+			Variant->SetObjectField(TEXT("style"), StateStyle);
+			return MakeBrush(Variant, Context, Size, Inherited);
+		};
 		FButtonStyle Style;
 		Style.SetNormal(Brush)
-			.SetHovered(Shade(Brush, EShade::Hovered))
-			.SetPressed(Shade(Brush, EShade::Pressed))
-			.SetDisabled(Shade(Brush, EShade::Disabled))
+			.SetHovered(StateBrush(TEXT("hovered"), EShade::Hovered))
+			.SetPressed(StateBrush(TEXT("pressed"), EShade::Pressed))
+			.SetDisabled(StateBrush(TEXT("disabled"), EShade::Disabled))
 			.SetNormalPadding(FMargin(0.0f))
 			.SetPressedPadding(FMargin(0.0f));
 
@@ -645,6 +725,65 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 		// Rectangular clip; rounded corners are handled by the children's own rounding.
 		Surface->SetClipping(EWidgetClipping::ClipToBounds);
 	}
-	Box->SetContent(Surface);
+
+	// Drop shadows: a blurred picture behind the surface, drawn larger than
+	// the node and offset. A render transform draws outside the node's box
+	// without changing the layout, as a shadow should.
+	UWidget* Shadowed = Surface;
+	if (!Picture && Context.MakeTexture)
+	{
+		UOverlay* Stack = nullptr;
+		for (const TSharedPtr<FJsonObject>& Effect : Objects(Obj(Node, TEXT("style")), TEXT("effects")))
+		{
+			if (Str(Effect, TEXT("type")) != TEXT("DROP_SHADOW") || !Flag(Effect, TEXT("visible"), true) || Size.X < 1.0 || Size.Y < 1.0)
+			{
+				continue;
+			}
+			const TSharedPtr<FJsonObject> Color = Obj(Effect, TEXT("color"));
+			const FColor ShadowColor(
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Num(Color, TEXT("r")) * 255.0), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Num(Color, TEXT("g")) * 255.0), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Num(Color, TEXT("b")) * 255.0), 0, 255)),
+				static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Num(Color, TEXT("a"), 1.0) * 255.0), 0, 255)));
+			FFigmaBridgePixels Pixels;
+			float Margin = 0.0f;
+			FFigmaBridgeProcedural::RenderShadow(Size, Brush.OutlineSettings.CornerRadii, static_cast<float>(Num(Effect, TEXT("radius"))),
+				static_cast<float>(Num(Effect, TEXT("spread"))), ShadowColor, Pixels, Margin);
+			UTexture2D* Texture = Context.MakeTexture(Pixels);
+			if (!Texture)
+			{
+				continue;
+			}
+			if (!Stack)
+			{
+				Stack = NewWidget<UOverlay>(Node, TEXT("_Shadowed"));
+			}
+			UImage* Shadow = NewWidget<UImage>(Node, TEXT("_Shadow"));
+			FSlateBrush ShadowBrush;
+			ShadowBrush.DrawAs = ESlateBrushDrawType::Image;
+			ShadowBrush.SetResourceObject(Texture);
+			ShadowBrush.SetImageSize(Size);
+			Shadow->SetBrush(ShadowBrush);
+			Shadow->SetVisibility(ESlateVisibility::HitTestInvisible);
+			const TSharedPtr<FJsonObject> Offset = Obj(Effect, TEXT("offset"));
+			FWidgetTransform Transform;
+			Transform.Translation = FVector2D(Num(Offset, TEXT("x")), Num(Offset, TEXT("y")));
+			Transform.Scale = FVector2D((Size.X + 2.0 * Margin) / Size.X, (Size.Y + 2.0 * Margin) / Size.Y);
+			Shadow->SetRenderTransform(Transform);
+			Shadow->SetRenderTransformPivot(FVector2D(0.5, 0.5));
+			UOverlaySlot* ShadowSlot = Stack->AddChildToOverlay(Shadow);
+			ShadowSlot->SetHorizontalAlignment(HAlign_Fill);
+			ShadowSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+		if (Stack)
+		{
+			UOverlaySlot* SurfaceSlot = Stack->AddChildToOverlay(Surface);
+			SurfaceSlot->SetHorizontalAlignment(HAlign_Fill);
+			SurfaceSlot->SetVerticalAlignment(VAlign_Fill);
+			Shadowed = Stack;
+		}
+	}
+
+	Box->SetContent(Shadowed);
 	return Box;
 }

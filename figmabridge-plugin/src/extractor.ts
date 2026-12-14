@@ -28,7 +28,9 @@ import type {
   IRGradientTransform,
   IRImageRef,
   IRImageScaleMode,
+  IRInteraction,
   IRLayout,
+  IRLogicGraph,
   IRLayoutMode,
   IRLetterSpacing,
   IRLineHeight,
@@ -36,6 +38,7 @@ import type {
   IRNodeType,
   IRPaint,
   IRPrimaryAxisAlign,
+  IRStateStyles,
   IRStrokeAlign,
   IRStyle,
   IRText,
@@ -46,6 +49,9 @@ import type {
   IRVector,
   IRVectorPath,
 } from "./ir-types";
+import { findStateVariants, reactionsToInteractions } from "./actions";
+import type { ReactionLike, StateName } from "./actions";
+import { LOGIC_PLUGIN_DATA_KEY, flattenEvent, mergePrototypeLinks, nameGraphActions, parseStoredGraph } from "./logic";
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -834,6 +840,74 @@ export function isButtonLike(node: IRNode): boolean {
   return shortLabel && buttonSized && drawn;
 }
 
+// ---------------------------------------------------------------------------
+// Click actions and interaction states
+// ---------------------------------------------------------------------------
+
+/** Name of a node by id, or undefined if it cannot be found. */
+async function nodeName(id: string): Promise<string | undefined> {
+  try {
+    const found = typeof figma.getNodeByIdAsync === "function" ? await figma.getNodeByIdAsync(id) : null;
+    return found ? found.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The layer's logic graph (from the FigmaBridge logic editor) with its
+ * Figma prototype links added, plus the flat list of what a click does.
+ */
+async function readLogic(node: SceneNode): Promise<{ logic: IRLogicGraph | null; interactions: IRInteraction[] }> {
+  let links: IRInteraction[] = [];
+  try {
+    const reactions = "reactions" in node ? (node.reactions as unknown as ReactionLike[]) : [];
+    links = reactionsToInteractions(reactions);
+  } catch (err) {
+    logError(`Failed to read prototype links of node ${node.id}`, err);
+  }
+  let stored: IRLogicGraph | null = null;
+  try {
+    if (typeof node.getPluginData === "function") {
+      stored = parseStoredGraph(node.getPluginData(LOGIC_PLUGIN_DATA_KEY));
+    }
+  } catch (err) {
+    logError(`Failed to read the logic graph of node ${node.id}`, err);
+  }
+  const logic = mergePrototypeLinks(stored, links);
+  if (!logic) return { logic: null, interactions: [] };
+  await nameGraphActions(logic, nodeName);
+  return { logic, interactions: flattenEvent(logic, "CLICKED") };
+}
+
+/**
+ * The surface style of this node's Hover / Pressed / Disabled variants, when
+ * it is a variant (or an instance of one) in a component set that has them.
+ */
+async function readStateStyles(node: SceneNode, imageHashes: Set<string>): Promise<IRStateStyles | undefined> {
+  try {
+    let variant: ComponentNode | null = null;
+    if (node.type === "COMPONENT") {
+      variant = node;
+    } else if (node.type === "INSTANCE") {
+      variant = await node.getMainComponentAsync();
+    }
+    const set = variant && variant.parent && variant.parent.type === "COMPONENT_SET" ? (variant.parent as ComponentSetNode) : null;
+    if (!variant || !set || !variant.variantProperties) return undefined;
+
+    const siblings = set.children.filter((child): child is ComponentNode => child.type === "COMPONENT");
+    const found = findStateVariants(variant.variantProperties, siblings);
+    const styles: IRStateStyles = {};
+    for (const state of Object.keys(found) as StateName[]) {
+      styles[state] = extractStyle(found[state] as SceneNode, imageHashes);
+    }
+    return Object.keys(styles).length > 0 ? styles : undefined;
+  } catch (err) {
+    logError(`Failed to read the variants of node ${node.id}`, err);
+    return undefined;
+  }
+}
+
 async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<IRNode | null> {
   const style = extractStyle(node, imageHashes);
   const image = findImageRef(style);
@@ -885,7 +959,19 @@ async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<I
       irNode.image = { imageHash: key, scaleMode: "STRETCH" };
     }
   }
-  if (isButtonLike(irNode)) {
+  const { logic, interactions } = await readLogic(node);
+  if (interactions.length > 0) {
+    irNode.interactions = interactions;
+  }
+  if (logic) {
+    irNode.logic = logic;
+  }
+  const stateStyles = await readStateStyles(node, imageHashes);
+  if (stateStyles) {
+    irNode.stateStyles = stateStyles;
+  }
+  // Anything with logic or hover/pressed variants is clickable.
+  if (logic || (stateStyles && (stateStyles.hovered || stateStyles.pressed)) || isButtonLike(irNode)) {
     irNode.role = "BUTTON";
   }
   if ("clipsContent" in node && node.clipsContent === true && children.length > 0) {

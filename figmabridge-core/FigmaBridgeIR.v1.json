@@ -295,6 +295,93 @@
         { "$ref": "#/definitions/IRCornerRadiusPerCorner" }
       ]
     },
+    "IRLogicGraph": {
+      "description": "Events, actions and flow control wired together, like an Unreal Blueprint event graph.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "links"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "x", "y"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "event": { "enum": ["CLICKED", "PRESSED", "RELEASED", "HOVERED", "UNHOVERED"] },
+              "action": { "$ref": "#/definitions/IRInteraction" },
+              "delay": { "type": "number", "minimum": 0, "maximum": 3600 },
+              "sequence": { "type": "integer", "minimum": 2, "maximum": 8 },
+              "print": { "type": "string" }
+            },
+            "oneOf": [
+              { "required": ["event"] },
+              { "required": ["action"] },
+              { "required": ["delay"] },
+              { "required": ["sequence"] },
+              { "required": ["print"] }
+            ]
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "fromPin", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "fromPin": { "type": "string" },
+              "to": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "IRInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trigger", "action"],
+      "properties": {
+        "trigger": { "enum": ["ON_CLICK"] },
+        "action": {
+          "enum": ["NAVIGATE", "OVERLAY", "BACK", "CLOSE_OVERLAY", "OPEN_URL", "EVENT", "SET_VISIBILITY", "OPEN_LEVEL", "QUIT"]
+        },
+        "destinationId": { "type": "string" },
+        "destinationName": { "type": "string" },
+        "url": { "type": "string" },
+        "eventName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "visibility": { "enum": ["SHOW", "HIDE", "TOGGLE"] },
+        "levelName": { "type": "string" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "enum": ["NAVIGATE", "OVERLAY"] } } },
+          "then": { "required": ["destinationId"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "OPEN_URL" } } },
+          "then": { "required": ["url"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "EVENT" } } },
+          "then": { "required": ["eventName"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "SET_VISIBILITY" } } },
+          "then": { "required": ["targetId", "visibility"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "OPEN_LEVEL" } } },
+          "then": { "required": ["levelName"] }
+        }
+      ]
+    },
     "IRStyle": {
       "type": "object",
       "additionalProperties": false,
@@ -554,6 +641,22 @@
         "clipsContent": {
           "description": "True when the node hides whatever of its children falls outside it, following its corner radius. Absent means false.",
           "type": "boolean"
+        },
+        "interactions": {
+          "description": "What a click does, flat and in run order: prototype links, then the On click chain of the logic graph.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/IRInteraction" }
+        },
+        "logic": { "$ref": "#/definitions/IRLogicGraph" },
+        "stateStyles": {
+          "description": "How the node looks in other interaction states, from its component's variants.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hovered": { "$ref": "#/definitions/IRStyle" },
+            "pressed": { "$ref": "#/definitions/IRStyle" },
+            "disabled": { "$ref": "#/definitions/IRStyle" }
+          }
         },
         "constraints": { "$ref": "#/definitions/IRConstraints" }
       }

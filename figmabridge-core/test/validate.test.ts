@@ -101,6 +101,22 @@ const INVALID_DOCUMENT_MUTATIONS: Array<[string, string, unknown]> = [
   ["non-string componentKey", "root.children.3.componentKey", 7],
   ["unknown node role", "root.children.3.role", "LINK"],
   ["non-boolean clipsContent", "root.children.3.clipsContent", "yes"],
+  ["hover trigger on a link", "root.children.3.interactions.0.trigger", "ON_HOVER"],
+  ["unknown link action", "root.children.3.interactions.0.action", "SWAP"],
+  ["navigation without a destination", "root.children.3.interactions.0.destinationId", undefined],
+  ["URL link without a url", "root.children.3.interactions.1.url", undefined],
+  ["state style without fills", "root.children.3.stateStyles.hovered.fills", undefined],
+  ["event without a name", "root.children.3.interactions.2.eventName", undefined],
+  ["event name with spaces", "root.children.3.interactions.2.eventName", "Start Game"],
+  ["visibility change without a target", "root.children.3.interactions.3.targetId", undefined],
+  ["unknown visibility change", "root.children.3.interactions.3.visibility", "FADE"],
+  ["level change without a level", "root.children.3.interactions.4.levelName", undefined],
+  ["logic node that is nothing", "root.children.3.logic.nodes.6.print", undefined],
+  ["logic node that is two things", "root.children.3.logic.nodes.0.delay", 1],
+  ["unknown logic event", "root.children.3.logic.nodes.0.event", "TICK"],
+  ["sequence with one output", "root.children.3.logic.nodes.1.sequence", 1],
+  ["negative delay", "root.children.3.logic.nodes.3.delay", -1],
+  ["logic without links", "root.children.3.logic.links", undefined],
   ["token color out of range", "tokens.colors.brand/primary.b", 9],
   ["token typography weight out of range", "tokens.typography.heading/l.fontWeight", 1000],
   ["token spacing not a number", "tokens.spacing.sm", "4"],
@@ -166,6 +182,16 @@ describe("validateIRDocument", () => {
 
     // The JSON Schema consumed by non-TS receivers must agree with zod.
     expect(schemaAcceptsDocument(doc)).toBe(false);
+  });
+
+  // JSON Schema cannot express these, so only the zod validators check them.
+  it.each([
+    ["duplicate logic node id", "root.children.3.logic.nodes.1.id", "e1"],
+    ["link to a missing node", "root.children.3.logic.links.0.to", "nowhere"],
+    ["link from a missing node", "root.children.3.logic.links.0.from", "nowhere"],
+  ] as const)("rejects %s (validators only)", (_name, path, value) => {
+    const doc = withPath(makeRichDocument(), path, value);
+    expect(safeValidateIRDocument(doc).success).toBe(false);
   });
 
   it.each([null, undefined, 42, "doc", [], {}])("rejects non-document value %j", (value) => {

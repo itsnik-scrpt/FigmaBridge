@@ -17,6 +17,18 @@ struct FFigmaBridgeImportResult
 	int32 Fonts = 0;
 	/** Font families the design uses that are not installed on this machine. */
 	TArray<FString> MissingFonts;
+	/** Font files downloaded from Google Fonts (when that setting is on). */
+	int32 DownloadedFonts = 0;
+	/** Component Widget Blueprints made, and how many instances use them. */
+	int32 Components = 0;
+	int32 ComponentInstances = 0;
+	/** 1 when the design became screens in a Widget Switcher. */
+	int32 Screens = 0;
+	/** Layers with logic, and the Blueprint nodes generated for them. */
+	int32 LogicGraphs = 0;
+	int32 LogicNodes = 0;
+	/** Things that did not come across, for the notification. */
+	TArray<FString> Warnings;
 	FString Error;
 
 	FString Describe() const;

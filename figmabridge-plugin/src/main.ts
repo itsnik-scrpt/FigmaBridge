@@ -1,4 +1,4 @@
-/**
+﻿/**
  * main.ts
  *
  * Figma plugin main-thread entry point. Responsible for:
@@ -23,15 +23,16 @@ import {
   isWithin,
 } from "./anchor";
 import type { NodeChangeLike, PanelLike } from "./anchor";
+import { LOGIC_PLUGIN_DATA_KEY, defaultGraph, nameGraphActions, parseStoredGraph, sanitizeGraph } from "./logic";
 import { extractDocument } from "./extractor";
-import { IRDocument } from "./ir-types";
+import { IRDocument, IRLogicGraph } from "./ir-types";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const UI_WIDTH = 340;
-const UI_HEIGHT = 480;
+const UI_HEIGHT = 600;
 const DOCUMENT_CHANGE_DEBOUNCE_MS = 150;
 const SELECTION_CHANGE_DEBOUNCE_MS = 300;
 
@@ -43,15 +44,30 @@ type MainToUiMessage =
   | { type: "extraction"; reason: string; document: IRDocument }
   | { type: "image"; imageHash: string; bytes: Uint8Array }
   | { type: "anchor"; name: string | null }
+  | { type: "selection"; selection: SelectionInfo | null }
   | { type: "error"; message: string };
+
+/** What the action editor needs to know about the selected layer. */
+interface SelectionInfo {
+  id: string;
+  name: string;
+  /** The layer's logic graph, or a fresh one with just On Clicked. */
+  graph: IRLogicGraph;
+  /** Top-level frames on the page: the screens a click can go to. */
+  screens: Array<{ id: string; name: string }>;
+  /** Layers in the same screen as the selection: what a click can show or hide. */
+  layers: Array<{ id: string; name: string }>;
+}
 
 type UiToMainMessage =
   | { type: "request-full-sync" }
   | { type: "anchor-selection" }
   | { type: "clear-anchor" }
+  | { type: "set-logic"; nodeId: string; graph: unknown }
+  | { type: "resize"; width: number; height: number }
   | { type: "close" };
 
-const UI_MESSAGE_TYPES = ["request-full-sync", "anchor-selection", "clear-anchor", "close"];
+const UI_MESSAGE_TYPES = ["request-full-sync", "anchor-selection", "clear-anchor", "set-logic", "resize", "close"];
 
 function isUiToMainMessage(value: unknown): value is UiToMainMessage {
   if (typeof value !== "object" || value === null) return false;
@@ -75,7 +91,7 @@ function postToUi(message: MainToUiMessage): void {
     figma.ui.postMessage(message);
   } catch (err) {
     // If postMessage itself throws (e.g. UI not ready / already closed),
-    // there is nowhere left to report the error — log to the plugin console.
+    // there is nowhere left to report the error â€” log to the plugin console.
     // eslint-disable-next-line no-console
     console.error("[FigmaBridge/main] Failed to post message to UI:", err);
   }
@@ -186,6 +202,84 @@ function listPanels(): PanelLike[] {
     reportError("Failed to list panels", err);
     return [];
   }
+}
+
+// ---------------------------------------------------------------------------
+// Action editor
+// ---------------------------------------------------------------------------
+
+/** At most this many layers are offered as show/hide targets. */
+const MAX_TARGET_LAYERS = 400;
+
+/** The top-level frame (screen) that holds `node`, or null. */
+function screenOf(node: BaseNode): SceneNode | null {
+  let current: BaseNode | null = node;
+  while (current && current.parent && current.parent.type !== "PAGE") {
+    current = current.parent;
+  }
+  return current && current.parent && current.parent.type === "PAGE" ? (current as SceneNode) : null;
+}
+
+/** Tells the panel about the selected layer and its logic; null when not exactly one layer is selected. */
+async function postSelection(): Promise<void> {
+  const selection = figma.currentPage.selection;
+  if (selection.length !== 1) {
+    postToUi({ type: "selection", selection: null });
+    return;
+  }
+  const node = selection[0];
+  const names = new Map<string, string>();
+  const screens: Array<{ id: string; name: string }> = [];
+  for (const child of figma.currentPage.children) {
+    if (child.type === "FRAME" || child.type === "COMPONENT" || child.type === "SECTION") {
+      screens.push({ id: child.id, name: child.name });
+      names.set(child.id, child.name);
+    }
+  }
+
+  const layers: Array<{ id: string; name: string }> = [];
+  const screen = screenOf(node);
+  if (screen && "findAll" in screen) {
+    for (const layer of (screen as FrameNode).findAll(() => true)) {
+      if (layers.length >= MAX_TARGET_LAYERS) break;
+      if (layer.id !== node.id) {
+        layers.push({ id: layer.id, name: layer.name });
+        names.set(layer.id, layer.name);
+      }
+    }
+  }
+
+  const graph = parseStoredGraph(node.getPluginData(LOGIC_PLUGIN_DATA_KEY)) ?? defaultGraph();
+  await nameGraphActions(graph, async (id) => names.get(id) ?? (await nameOf(id)));
+  postToUi({ type: "selection", selection: { id: node.id, name: node.name, graph, screens, layers } });
+}
+
+/** A graph worth storing: anything beyond a lone, unwired event. */
+function hasLogic(graph: IRLogicGraph): boolean {
+  return graph.links.length > 0 || graph.nodes.some((node) => node.event === undefined);
+}
+
+async function nameOf(id: string): Promise<string | undefined> {
+  try {
+    const found = await figma.getNodeByIdAsync(id);
+    return found ? found.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Saves the logic graph on the layer and re-syncs. */
+async function setLogic(nodeId: string, graph: unknown): Promise<void> {
+  const node = await figma.getNodeByIdAsync(nodeId);
+  if (!node || node.removed || node.type === "PAGE" || node.type === "DOCUMENT") {
+    notify("FigmaBridge: that layer no longer exists");
+    return;
+  }
+  const clean = sanitizeGraph(graph);
+  // A lone unwired event is what a fresh editor shows; it is not logic yet.
+  node.setPluginData(LOGIC_PLUGIN_DATA_KEY, hasLogic(clean) ? JSON.stringify(clean) : "");
+  // Plugin data changes are not reported as edits, so sync explicitly.
+  scheduleDocumentChangeExtraction();
 }
 
 /**
@@ -352,6 +446,7 @@ function registerFigmaEventHandlers(): void {
   try {
     figma.on("selectionchange", () => {
       try {
+        postSelection().catch((err) => reportError("Failed to read the selected layer", err));
         // An anchored panel stays the sync root whatever is selected.
         if (anchorId !== null) return;
         scheduleSelectionOrPageChangeExtraction("selectionchange");
@@ -389,6 +484,19 @@ function registerUiMessageHandler(): void {
         runExtractionAndNotify("request-full-sync").catch((err) => {
           reportError("Unhandled error during request-full-sync extraction", err);
         });
+        return;
+      }
+
+      if (msg.type === "set-logic") {
+        setLogic(msg.nodeId, msg.graph).catch((err) => reportError("Failed to save the logic", err));
+        return;
+      }
+
+      if (msg.type === "resize") {
+        // The logic editor needs room; the panel goes back to its own size after.
+        const width = Math.max(UI_WIDTH, Math.min(1600, Math.round(msg.width)));
+        const height = Math.max(UI_HEIGHT, Math.min(1200, Math.round(msg.height)));
+        figma.ui.resize(width, height);
         return;
       }
 
@@ -473,7 +581,7 @@ async function main(command: string, parameters: ParameterValues | undefined): P
     resolveAnchor()
       .then((anchor) => {
         postToUi({ type: "anchor", name: anchor ? anchor.name : null });
-        return runExtractionAndNotify("initial");
+        return postSelection().then(() => runExtractionAndNotify("initial"));
       })
       .catch((err) => {
         reportError("Unhandled error during initial extraction", err);

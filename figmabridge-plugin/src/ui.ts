@@ -1,4 +1,4 @@
-/**
+﻿/**
  * ui.ts
  *
  * Plugin UI thread (the iframe created by figma.showUI). Bundled by
@@ -10,9 +10,12 @@
  * has not been sent on the current connection.
  */
 
+import { describeAction } from "./actions";
+import { GraphEditor } from "./graph-editor";
+import { EVENT_TITLES, flattenEvent } from "./logic";
 import { prepareImage, resolveDocumentImages } from "./assets";
 import type { PreparedImage } from "./assets";
-import type { BridgeMessage, IRDocument, IRNode } from "./ir-types";
+import type { BridgeMessage, IRDocument, IRLogicGraph, IRNode } from "./ir-types";
 import { BridgeSocketClient } from "./ws-client";
 import type { BridgeSocketState } from "./ws-client";
 
@@ -23,12 +26,23 @@ type MainToUiMessage =
   | { type: "extraction"; reason: string; document: IRDocument }
   | { type: "image"; imageHash: string; bytes: Uint8Array }
   | { type: "anchor"; name: string | null }
+  | { type: "selection"; selection: SelectionInfo | null }
   | { type: "error"; message: string };
+
+interface SelectionInfo {
+  id: string;
+  name: string;
+  graph: IRLogicGraph;
+  screens: Array<{ id: string; name: string }>;
+  layers: Array<{ id: string; name: string }>;
+}
 
 type UiToMainMessage =
   | { type: "request-full-sync" }
   | { type: "anchor-selection" }
   | { type: "clear-anchor" }
+  | { type: "set-logic"; nodeId: string; graph: IRLogicGraph }
+  | { type: "resize"; width: number; height: number }
   | { type: "close" };
 
 type LogLevel = "info" | "success" | "error";
@@ -49,6 +63,14 @@ const statusDot = byId("statusDot");
 const statusText = byId("statusText");
 const syncBtn = byId<HTMLButtonElement>("syncBtn");
 const autoReconnectToggle = byId<HTMLInputElement>("autoReconnectToggle");
+const actionsTarget = byId("actionsTarget");
+const actionList = byId<HTMLUListElement>("actionList");
+const editLogicBtn = byId<HTMLButtonElement>("editLogicBtn");
+const logicView = byId("logicView");
+const logicTarget = byId("logicTarget");
+const logicHost = byId("logicHost");
+const logicAddBtn = byId<HTMLButtonElement>("logicAddBtn");
+const logicDoneBtn = byId<HTMLButtonElement>("logicDoneBtn");
 const anchorText = byId("anchorText");
 const anchorBtn = byId<HTMLButtonElement>("anchorBtn");
 const ackBanner = byId("ackBanner");
@@ -58,9 +80,9 @@ const nodeInfo = byId("nodeInfo");
 
 const STATE_LABELS: Record<BridgeSocketState, string> = {
   DISCONNECTED: "Disconnected: is the daemon running?",
-  CONNECTING: "Connecting…",
+  CONNECTING: "Connectingâ€¦",
   CONNECTED: "Connected to daemon",
-  RECONNECTING: "Reconnecting…",
+  RECONNECTING: "Reconnectingâ€¦",
 };
 
 function timeLabel(): string {
@@ -76,7 +98,7 @@ function log(message: string, level: LogLevel = "info"): void {
   if (lastLog && lastLog.message === message && lastLog.level === level && lastLog.time.isConnected) {
     lastLog.repeats += 1;
     lastLog.time.textContent = timeLabel();
-    lastLog.count.textContent = `×${lastLog.repeats}`;
+    lastLog.count.textContent = `Ã—${lastLog.repeats}`;
     lastLog.count.hidden = false;
     return;
   }
@@ -162,7 +184,7 @@ function sendDocument(reason: string): void {
   nodeInfo.textContent = `${nodes} node${nodes === 1 ? "" : "s"}`;
   const suffix = assetCount > 0 ? ` + ${assetCount} image${assetCount === 1 ? "" : "s"}` : "";
   const verb = client.getState() === "CONNECTED" ? "Sent" : "Queued";
-  log(`${verb} "${resolved.name}" (${nodes} nodes${suffix}) – ${reason}`, "info");
+  log(`${verb} "${resolved.name}" (${nodes} nodes${suffix}) â€“ ${reason}`, "info");
   showBanner(`${verb} ${nodes} nodes${suffix}`);
   updateFooter();
 }
@@ -216,6 +238,8 @@ window.onmessage = (event: MessageEvent) => {
       }
     } else if (message.type === "anchor") {
       showAnchor(message.name);
+    } else if (message.type === "selection") {
+      showSelection(message.selection);
     } else if (message.type === "extraction") {
       latestDocument = message.document;
       sendDocument(message.reason);
@@ -246,6 +270,88 @@ function showAnchor(name: string | null): void {
     ? "Go back to syncing whatever is selected"
     : "Keep syncing the selected frame, whatever is selected later";
 }
+
+// ---------------------------------------------------------------------------
+// Logic: summary in the panel, Blueprint-style editor in a large window
+// ---------------------------------------------------------------------------
+
+const PANEL_SIZE = { width: 340, height: 600 };
+const EDITOR_SIZE = { width: 1180, height: 720 };
+
+let selection: SelectionInfo | null = null;
+let editingId: string | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+const editor = new GraphEditor(logicHost, (graph) => {
+  if (!editingId) return;
+  const nodeId = editingId;
+  if (selection && selection.id === nodeId) selection.graph = graph;
+  showSummary();
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    postToMain({ type: "set-logic", nodeId, graph });
+  }, 300);
+});
+
+/** What a click runs, listed under the selected layer's name. */
+function showSummary(): void {
+  actionList.replaceChildren();
+  editLogicBtn.disabled = selection === null;
+  if (!selection) {
+    actionsTarget.textContent = "Select one layer to give it logic";
+    actionsTarget.title = "";
+    return;
+  }
+  actionsTarget.textContent = selection.name;
+  actionsTarget.title = selection.name;
+  const events = selection.graph.nodes.filter((node) => node.event && selection!.graph.links.some((link) => link.from === node.id));
+  for (const event of events) {
+    const steps = flattenEvent(selection.graph, event.event!);
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = `${EVENT_TITLES[event.event!]}: ${steps.length > 0 ? steps.map(describeAction).join(" → ") : "flow only"}`;
+    label.title = label.textContent;
+    item.appendChild(label);
+    actionList.appendChild(item);
+  }
+}
+
+function showSelection(info: SelectionInfo | null): void {
+  // While the editor is open it keeps the layer it was opened for.
+  if (editingId && info && info.id === editingId) return;
+  selection = info;
+  showSummary();
+}
+
+function openEditor(): void {
+  if (!selection) return;
+  editingId = selection.id;
+  logicTarget.textContent = selection.name;
+  logicView.hidden = false;
+  postToMain({ type: "resize", ...EDITOR_SIZE });
+  // Give the window a moment to grow so the editor can frame the graph.
+  setTimeout(() => {
+    editor.load(selection!.graph, { screens: selection!.screens, layers: selection!.layers });
+    editor.focus();
+  }, 60);
+}
+
+function closeEditor(): void {
+  if (saveTimer !== null && editingId && selection) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    postToMain({ type: "set-logic", nodeId: editingId, graph: selection.graph });
+  }
+  editingId = null;
+  logicView.hidden = true;
+  postToMain({ type: "resize", ...PANEL_SIZE });
+  log("Logic saved", "success");
+}
+
+editLogicBtn.addEventListener("click", openEditor);
+logicDoneBtn.addEventListener("click", closeEditor);
+logicAddBtn.addEventListener("click", () => editor.openMenuAtCenter());
 
 anchorBtn.addEventListener("click", () => {
   postToMain({ type: anchoredName !== null ? "clear-anchor" : "anchor-selection" });

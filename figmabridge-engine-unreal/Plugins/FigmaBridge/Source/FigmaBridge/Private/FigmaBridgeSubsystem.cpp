@@ -116,6 +116,32 @@ void UFigmaBridgeSubsystem::SetDocument(const TSharedPtr<FJsonObject>& NewDocume
 	OnDocumentChanged.Broadcast();
 }
 
+UTexture2D* UFigmaBridgeSubsystem::GetGeneratedTexture(const FFigmaBridgePixels& Pixels)
+{
+	if (const TObjectPtr<UTexture2D>* Existing = GeneratedTextures.Find(Pixels.Key))
+	{
+		return Existing->Get();
+	}
+	if (Pixels.Width <= 0 || Pixels.Height <= 0 || Pixels.Pixels.Num() != Pixels.Width * Pixels.Height)
+	{
+		return nullptr;
+	}
+	UTexture2D* Texture = UTexture2D::CreateTransient(Pixels.Width, Pixels.Height, PF_B8G8R8A8);
+	if (!Texture)
+	{
+		return nullptr;
+	}
+	Texture->SRGB = true;
+	Texture->LODGroup = TEXTUREGROUP_UI;
+	Texture->Filter = TF_Bilinear;
+	void* Data = Texture->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE);
+	FMemory::Memcpy(Data, Pixels.Pixels.GetData(), Pixels.Pixels.Num() * sizeof(FColor));
+	Texture->GetPlatformData()->Mips[0].BulkData.Unlock();
+	Texture->UpdateResource();
+	GeneratedTextures.Add(Pixels.Key, Texture);
+	return Texture;
+}
+
 UTexture2D* UFigmaBridgeSubsystem::FindTexture(const FString& Hash) const
 {
 	const TObjectPtr<UTexture2D>* Found = Textures.Find(Hash);

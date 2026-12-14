@@ -5,6 +5,7 @@
 #include "Dom/JsonObject.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Subsystems/EngineSubsystem.h"
+#include "FigmaBridgeProcedural.h"
 #include "FigmaBridgeSubsystem.generated.h"
 
 class IWebSocket;
@@ -101,6 +102,9 @@ public:
 	 */
 	const UObject* ResolveFont(const FString& Family, int32 Weight, bool bItalic);
 
+	/** A transient texture for generated pixels (gradients, shadows), made once per distinct picture. */
+	UTexture2D* GetGeneratedTexture(const FFigmaBridgePixels& Pixels);
+
 	/** Bumped whenever a texture is added, so views know to redraw image fills. */
 	int32 GetAssetRevision() const { return AssetRevision; }
 
@@ -152,6 +156,9 @@ private:
 	TMap<FString, TObjectPtr<UTexture2D>> Textures;
 
 	TMap<FString, TArray<uint8>> AssetBytes;
+
+	UPROPERTY(Transient)
+	TMap<FString, TObjectPtr<UTexture2D>> GeneratedTextures;
 
 	/** System font file (path and face index) -> the transient font made for it. */
 	UPROPERTY(Transient)

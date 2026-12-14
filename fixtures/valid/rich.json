@@ -455,7 +455,164 @@
           "Size": "Large"
         },
         "role": "BUTTON",
-        "clipsContent": true
+        "clipsContent": true,
+        "interactions": [
+          {
+            "trigger": "ON_CLICK",
+            "action": "NAVIGATE",
+            "destinationId": "9:1",
+            "destinationName": "Settings"
+          },
+          {
+            "trigger": "ON_CLICK",
+            "action": "OPEN_URL",
+            "url": "https://example.com/help"
+          },
+          {
+            "trigger": "ON_CLICK",
+            "action": "EVENT",
+            "eventName": "StartGame"
+          },
+          {
+            "trigger": "ON_CLICK",
+            "action": "SET_VISIBILITY",
+            "targetId": "1:2",
+            "targetName": "Tooltip",
+            "visibility": "TOGGLE"
+          },
+          {
+            "trigger": "ON_CLICK",
+            "action": "OPEN_LEVEL",
+            "levelName": "Arena_01"
+          },
+          {
+            "trigger": "ON_CLICK",
+            "action": "QUIT"
+          }
+        ],
+        "logic": {
+          "nodes": [
+            {
+              "id": "e1",
+              "x": 0,
+              "y": 0,
+              "event": "CLICKED"
+            },
+            {
+              "id": "s1",
+              "x": 240,
+              "y": 0,
+              "sequence": 2
+            },
+            {
+              "id": "a1",
+              "x": 480,
+              "y": -80,
+              "action": {
+                "trigger": "ON_CLICK",
+                "action": "EVENT",
+                "eventName": "StartGame"
+              }
+            },
+            {
+              "id": "d1",
+              "x": 480,
+              "y": 80,
+              "delay": 0.5
+            },
+            {
+              "id": "a2",
+              "x": 720,
+              "y": 80,
+              "action": {
+                "trigger": "ON_CLICK",
+                "action": "OPEN_LEVEL",
+                "levelName": "Arena_01"
+              }
+            },
+            {
+              "id": "e2",
+              "x": 0,
+              "y": 200,
+              "event": "HOVERED"
+            },
+            {
+              "id": "p1",
+              "x": 240,
+              "y": 200,
+              "print": "hovered"
+            }
+          ],
+          "links": [
+            {
+              "from": "e1",
+              "fromPin": "then",
+              "to": "s1"
+            },
+            {
+              "from": "s1",
+              "fromPin": "then_0",
+              "to": "a1"
+            },
+            {
+              "from": "s1",
+              "fromPin": "then_1",
+              "to": "d1"
+            },
+            {
+              "from": "d1",
+              "fromPin": "then",
+              "to": "a2"
+            },
+            {
+              "from": "e2",
+              "fromPin": "then",
+              "to": "p1"
+            }
+          ]
+        },
+        "stateStyles": {
+          "hovered": {
+            "fills": [
+              {
+                "type": "SOLID",
+                "color": {
+                  "r": 0.3,
+                  "g": 0.5,
+                  "b": 0.2,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "strokeWeight": 0,
+            "strokeAlign": "INSIDE",
+            "cornerRadius": 8,
+            "effects": [],
+            "blendMode": "NORMAL",
+            "opacity": 1
+          },
+          "pressed": {
+            "fills": [
+              {
+                "type": "SOLID",
+                "color": {
+                  "r": 0.1,
+                  "g": 0.3,
+                  "b": 0.05,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "strokeWeight": 0,
+            "strokeAlign": "INSIDE",
+            "cornerRadius": 8,
+            "effects": [],
+            "blendMode": "NORMAL",
+            "opacity": 1
+          }
+        }
       },
       {
         "id": "1:7",

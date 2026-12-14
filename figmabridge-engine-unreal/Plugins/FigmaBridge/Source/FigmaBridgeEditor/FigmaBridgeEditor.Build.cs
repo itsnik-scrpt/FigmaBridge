@@ -9,8 +9,10 @@ public class FigmaBridgeEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"AssetRegistry",
+			"BlueprintGraph",
 			"Core",
 			"CoreUObject",
+			"DeveloperSettings",
 			"Engine",
 			"FigmaBridge",
 			"HTTP",

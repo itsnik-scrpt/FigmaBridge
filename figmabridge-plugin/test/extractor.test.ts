@@ -529,6 +529,84 @@ describe("extractDocument", () => {
     expect(find(document.root, "Card").role).toBeUndefined();
   });
 
+  it("carries the logic graph with prototype links merged in, names filled, and makes the layer a button", async () => {
+    const settings = node("FRAME", { name: "Settings" });
+    const tooltip = node("FRAME", { name: "Tooltip" });
+    const graph = {
+      nodes: [
+        { id: "e1", x: 0, y: 0, event: "CLICKED" },
+        { id: "a1", x: 280, y: 0, action: { action: "EVENT", eventName: "StartGame" } },
+        { id: "a2", x: 560, y: 0, action: { action: "SET_VISIBILITY", targetId: tooltip.id, visibility: "TOGGLE" } },
+        { id: "e2", x: 0, y: 200, event: "HOVERED" },
+        { id: "p1", x: 280, y: 200, print: "hello" },
+      ],
+      links: [
+        { from: "e1", fromPin: "then", to: "a1" },
+        { from: "a1", fromPin: "then", to: "a2" },
+        { from: "e2", fromPin: "then", to: "p1" },
+      ],
+    };
+    const play = node("FRAME", {
+      name: "Play",
+      reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: settings.id, navigation: "NAVIGATE" }] }],
+      getPluginData: (key: string) => (key === "figmabridge.logic" ? JSON.stringify(graph) : ""),
+    });
+    const frame = node("FRAME", { name: "Menu" }, [play, tooltip]);
+    const byId = new Map([settings, tooltip, play, frame].map((n) => [n.id, n]));
+    installFigma(node("PAGE", {}, [frame, settings]), { getNodeByIdAsync: async (id: string) => byId.get(id) ?? null });
+
+    const { document } = await extract(frame);
+    const extracted = find(document.root, "Play");
+
+    expect(extracted.role).toBe("BUTTON");
+    // The graph's own chain first, then the prototype link.
+    expect(extracted.interactions).toEqual([
+      { trigger: "ON_CLICK", action: "EVENT", eventName: "StartGame" },
+      { trigger: "ON_CLICK", action: "SET_VISIBILITY", targetId: tooltip.id, targetName: "Tooltip", visibility: "TOGGLE" },
+      { trigger: "ON_CLICK", action: "NAVIGATE", destinationId: settings.id, destinationName: "Settings" },
+    ]);
+    expect(extracted.logic?.nodes.find((n) => n.event === "HOVERED")).toBeDefined();
+    expect(extracted.logic?.nodes.some((n) => n.sequence === 2)).toBe(true);
+    expect(find(document.root, "Tooltip").logic).toBeUndefined();
+  });
+
+  it("turns prototype links alone into a graph", async () => {
+    const back = node("FRAME", { name: "Back", reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }] });
+    const frame = node("FRAME", { name: "Menu" }, [back]);
+    installFigma(node("PAGE", {}, [frame]));
+
+    const { document } = await extract(frame);
+    const extracted = find(document.root, "Back");
+
+    expect(extracted.interactions).toEqual([{ trigger: "ON_CLICK", action: "BACK" }]);
+    expect(extracted.logic?.nodes.map((n) => n.event ?? n.action?.action)).toEqual(["CLICKED", "BACK"]);
+    expect(extracted.role).toBe("BUTTON");
+  });
+
+  it("carries the look of Hover, Pressed and Disabled variants", async () => {
+    const variant = (state: string, color: object) =>
+      node("COMPONENT", { name: `State=${state}`, variantProperties: { State: state }, fills: [color] });
+    const normal = variant("Default", solid(0.2, 0.4, 0.1));
+    const hover = variant("Hover", solid(0.3, 0.5, 0.2));
+    const pressed = variant("Pressed", solid(0.1, 0.3, 0.05));
+    const set = node("COMPONENT_SET", { name: "Button" }, [normal, hover, pressed]);
+    const instance = node("INSTANCE", {
+      name: "Button",
+      fills: [solid(0.2, 0.4, 0.1)],
+      getMainComponentAsync: async () => normal,
+    }, [text({ name: "Label" })]);
+    const frame = node("FRAME", { name: "Menu" }, [instance]);
+    installFigma(node("PAGE", {}, [frame, set]));
+
+    const { document } = await extract(frame);
+    const extracted = find(document.root, "Button");
+
+    expect(extracted.role).toBe("BUTTON");
+    expect(extracted.stateStyles?.hovered?.fills).toEqual([{ type: "SOLID", color: { r: 0.3, g: 0.5, b: 0.2, a: 1 } }]);
+    expect(extracted.stateStyles?.pressed?.fills).toEqual([{ type: "SOLID", color: { r: 0.1, g: 0.3, b: 0.05, a: 1 } }]);
+    expect(extracted.stateStyles?.disabled).toBeUndefined();
+  });
+
   it("rebases the children of a group onto the group", async () => {
     const frame = node("FRAME", { name: "Frame" }, [
       node("GROUP", { name: "Group", x: 40, y: 60 }, [node("RECTANGLE", { name: "Inner", x: 50, y: 75 })]),

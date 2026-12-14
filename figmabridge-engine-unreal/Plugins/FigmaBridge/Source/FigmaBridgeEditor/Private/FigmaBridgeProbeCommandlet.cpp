@@ -19,9 +19,15 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Blueprint/WidgetTree.h"
+#include "Engine/Texture2D.h"
+#include "ImageUtils.h"
+#include "EdGraph/EdGraph.h"
+#include "K2Node_CustomEvent.h"
 #include "Components/Button.h"
 #include "Components/ScaleBox.h"
+#include "Components/WidgetSwitcher.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WidgetBlueprint.h"
 
@@ -207,17 +213,127 @@ int32 UFigmaBridgeProbeCommandlet::Main(const FString& Params)
 				int32 Clipping = 0;
 				for (const UWidget* Widget : Widgets)
 				{
-					Buttons += Widget->IsA<UButton>() ? 1 : 0;
+					Buttons += Widget->IsA<UButton>() || Widget->IsA<UUserWidget>() ? 1 : 0;
 					Clipping += Widget->GetClipping() == EWidgetClipping::ClipToBounds ? 1 : 0;
 				}
+				// The design fits the screen: one Scale Box at the root, or a switcher of screens that each fit.
 				const UWidget* Root = Imported.WidgetBlueprint->WidgetTree->RootWidget;
-				const bool bFits = Root && Root->IsA<UScaleBox>();
+				bool bFits = Root && Root->IsA<UScaleBox>();
+				if (const UWidgetSwitcher* Screens = Cast<UWidgetSwitcher>(Root))
+				{
+					bFits = Screens->GetChildrenCount() > 0;
+					for (int32 Index = 0; Index < Screens->GetChildrenCount(); ++Index)
+					{
+						bFits &= Screens->GetChildAt(Index)->IsA<UScaleBox>();
+					}
+				}
 				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: Widget Blueprint %s: %d widgets, %d buttons, %d clipping, root %s, %s"),
 					*Imported.WidgetBlueprint->GetPathName(), Widgets.Num(), Buttons, Clipping,
 					bFits ? TEXT("fits to screen") : TEXT("does NOT fit to screen"),
 					bCompiled ? TEXT("compiles") : TEXT("does NOT compile"));
 				if (!bCompiled || Widgets.Num() == 0 || !bFits)
 				{
+					++Failures;
+				}
+
+				// What the logic turned into, as you would see it in the Blueprint editor.
+				auto DescribeGraphs = [](UWidgetBlueprint* Blueprint, TArray<FString>& OutLines) -> int32
+				{
+					int32 Customs = 0;
+					for (UEdGraph* Graph : Blueprint->UbergraphPages)
+					{
+						TMap<FString, int32> Counts;
+						for (UEdGraphNode* Node : Graph->Nodes)
+						{
+							if (UK2Node_CustomEvent* Custom = Cast<UK2Node_CustomEvent>(Node))
+							{
+								++Customs;
+							}
+							Counts.FindOrAdd(Node->GetNodeTitle(ENodeTitleType::ListView).ToString())++;
+						}
+						FString Line = FString::Printf(TEXT("graph \"%s\":"), *Graph->GetName());
+						for (const TPair<FString, int32>& Count : Counts)
+						{
+							Line += FString::Printf(TEXT(" [%s]x%d"), *Count.Key, Count.Value);
+						}
+						OutLines.Add(Line);
+					}
+					return Customs;
+				};
+				TArray<FString> Lines;
+				const int32 CustomEvents = DescribeGraphs(Imported.WidgetBlueprint, Lines);
+				for (const FString& Line : Lines)
+				{
+					UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: %s"), *Line);
+				}
+				TArray<FName> Variables;
+				for (const UWidget* Widget : Widgets)
+				{
+					if (Widget->bIsVariable)
+					{
+						Variables.Add(Widget->GetFName());
+					}
+				}
+				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: variables: %s"), *FString::JoinBy(Variables, TEXT(", "), [](FName Name) { return Name.ToString(); }));
+
+				// -DumpTextures=<folder>: write the generated gradient and shadow textures as PNG files to look at.
+				FString DumpFolder;
+				if (FParse::Value(*Params, TEXT("DumpTextures="), DumpFolder))
+				{
+					TArray<FAssetData> Assets;
+					FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get()
+						.GetAssetsByPath(FName(*(Imported.Folder / TEXT("Textures"))), Assets);
+					for (const FAssetData& Asset : Assets)
+					{
+						UTexture2D* Texture = Cast<UTexture2D>(Asset.GetAsset());
+						const FString Name = Asset.AssetName.ToString();
+						if (!Texture || !(Name.StartsWith(TEXT("T_G_")) || Name.StartsWith(TEXT("T_S_"))))
+						{
+							continue;
+						}
+						TArray64<uint8> Raw;
+						Texture->Source.GetMipData(Raw, 0);
+						const int32 Width = Texture->Source.GetSizeX();
+						const int32 Height = Texture->Source.GetSizeY();
+						TArray<FColor> Colors;
+						Colors.SetNumUninitialized(Width * Height);
+						FMemory::Memcpy(Colors.GetData(), Raw.GetData(), FMath::Min<int64>(Raw.Num(), Colors.Num() * sizeof(FColor)));
+						TArray64<uint8> Png;
+						FImageUtils::PNGCompressImageArray(Width, Height, TArrayView64<const FColor>(Colors.GetData(), Colors.Num()), Png);
+						FFileHelper::SaveArrayToFile(Png, *(DumpFolder / Name + TEXT(".png")));
+						UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: wrote %s.png (%dx%d)"), *Name, Width, Height);
+					}
+				}
+
+				// Import again: names must stay, custom events must not be duplicated.
+				TSet<FName> Names;
+				for (const UWidget* Widget : Widgets)
+				{
+					Names.Add(Widget->GetFName());
+				}
+				const FFigmaBridgeImportResult Again = FFigmaBridgeImporter::Import(*Bridge);
+				for (const FString& Warning : Again.Warnings)
+				{
+					UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: re-import note: %s"), *Warning);
+				}
+				TArray<UWidget*> WidgetsAgain;
+				if (Again.WidgetBlueprint)
+				{
+					Again.WidgetBlueprint->WidgetTree->GetAllWidgets(WidgetsAgain);
+				}
+				TArray<FString> LinesAgain;
+				const int32 CustomEventsAgain = Again.WidgetBlueprint ? DescribeGraphs(Again.WidgetBlueprint, LinesAgain) : -1;
+				int32 Kept = 0;
+				for (const UWidget* Widget : WidgetsAgain)
+				{
+					Kept += Names.Contains(Widget->GetFName()) ? 1 : 0;
+				}
+				const bool bStable = Again.WidgetBlueprint && Kept == Widgets.Num() && WidgetsAgain.Num() == Widgets.Num() && CustomEventsAgain == CustomEvents && LinesAgain == Lines;
+				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: re-import: %d of %d widget names kept, custom events %d -> %d, graphs %s"),
+					Kept, Widgets.Num(), CustomEvents, CustomEventsAgain, LinesAgain == Lines ? TEXT("identical") : TEXT("DIFFERENT"));
+				if (!bStable)
+				{
+					UE_LOG(LogFigmaBridgeProbe, Error, TEXT("PROBE: FAIL re-import was not stable"));
 					++Failures;
 				}
 			}

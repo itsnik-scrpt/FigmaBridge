@@ -79,6 +79,41 @@ lists each update.
 
 Press **Sync now** in the panel at any time to force a fresh sync.
 
+## Logic: what a layer does when clicked
+
+Select one layer and press **Edit logic** in the panel. The plugin window
+grows into a Blueprint-style editor for that layer:
+
+- **Events** (red): On Clicked, On Pressed, On Released, On Hovered, On
+  Unhovered.
+- **Actions** (blue): Go to Screen, Open Overlay, Go Back, Close Overlay,
+  Set Layer Visibility (show, hide or toggle a layer of the same screen),
+  Call Blueprint Event, Open Level, Open URL, Quit Game.
+- **Flow** (grey): Delay, Sequence. **Debug** (purple): Print String.
+
+How to use it:
+
+| To | Do |
+|---|---|
+| Add a node | Right-click the canvas, or press **+ Add node**, and type to search |
+| Wire two nodes | Drag from an output pin to an input pin (or the other way) |
+| Add the next node | Drag a wire from an output and drop it on empty canvas |
+| Break wires | Alt-click a pin |
+| Move a node | Drag its title |
+| Delete a node | Select it and press Delete |
+| Pan and zoom | Drag the canvas; scroll |
+
+Changes are saved on the layer as you go; **Done** closes the editor. Back
+in the panel, the **Logic** section lists what each event does. A layer
+with logic is treated as a button.
+
+Figma **prototype links** on click (Prototype tab) are carried too: they
+run after the layer's On Clicked chain. In Unreal, the graph becomes real
+Blueprint nodes; see
+[`figmabridge-engine-unreal/README.md`](../figmabridge-engine-unreal/README.md#logic-figma-graphs-become-blueprint-nodes).
+For navigation between screens to work there, sync the whole page (select
+nothing), so every screen is included.
+
 ## Anchoring a panel
 
 By default the plugin syncs whatever is selected: one selected frame, or the
