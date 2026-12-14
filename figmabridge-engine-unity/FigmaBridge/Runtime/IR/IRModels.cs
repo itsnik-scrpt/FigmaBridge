@@ -500,6 +500,17 @@ namespace FigmaBridge.IR
         public bool clipsContent;
         /// <summary>False when the document omitted clipsContent (it is optional; absent means false).</summary>
         public bool hasClipsContent;
+
+        // Click actions and interaction states (IRNode.interactions, logic,
+        // stateStyles). The Unity receiver does not act on them yet; they
+        // are kept exactly as read (MiniJson values) so nothing is lost.
+        /// <summary>The flat list of what a click does, as read; null when absent.</summary>
+        public object interactions;
+        /// <summary>The logic graph (events, actions, links), as read; null when absent.</summary>
+        public object logic;
+        /// <summary>Hovered, pressed and disabled styles, as read; null when absent.</summary>
+        public object stateStyles;
+
         public IRConstraints constraints = new IRConstraints();
     }
 

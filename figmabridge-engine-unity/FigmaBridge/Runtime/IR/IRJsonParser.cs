@@ -746,6 +746,12 @@ namespace FigmaBridge.IR
                 node.role = ParseEnum(role, new[] { IRNodeRole.Button }, null, "IRNode.role");
             }
 
+            // Not acted on by the Unity receiver yet; kept as read.
+            object passthrough;
+            if (d.TryGetValue("interactions", out passthrough) && passthrough is List<object>) node.interactions = passthrough;
+            if (d.TryGetValue("logic", out passthrough) && passthrough is Dictionary<string, object>) node.logic = passthrough;
+            if (d.TryGetValue("stateStyles", out passthrough) && passthrough is Dictionary<string, object>) node.stateStyles = passthrough;
+
             node.type = ParseNodeType(GetString(d, "type", IRNodeType.Frame));
 
             var childrenList = GetList(d, "children");

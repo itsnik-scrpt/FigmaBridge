@@ -75,6 +75,9 @@ namespace FigmaBridge.Conformance
             }
             if (node.role != null) d["role"] = node.role;
             if (node.hasClipsContent) d["clipsContent"] = node.clipsContent;
+            if (node.interactions != null) d["interactions"] = node.interactions;
+            if (node.logic != null) d["logic"] = node.logic;
+            if (node.stateStyles != null) d["stateStyles"] = node.stateStyles;
             return d;
         }
 

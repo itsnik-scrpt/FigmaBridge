@@ -33,7 +33,9 @@ Requires **Unity 2022.3+** with UI Toolkit / UIElements.
 
 A frame with **Clip content** hides its overflow (`overflow: hidden`). The
 `role` a node carries (`BUTTON`) is read into `IRNode.role` but not acted on
-yet: buttons are drawn like any other frame.
+yet: buttons are drawn like any other frame. Click actions, logic graphs and
+hover/pressed states (`interactions`, `logic`, `stateStyles`) are kept on the
+node as read, but Unity does nothing with them yet; the Unreal receiver does.
 
 Run the daemon **without** `--webp`: Unity cannot decode WebP, and SVG image
 assets are not supported either (use PNG or JPEG image fills).
