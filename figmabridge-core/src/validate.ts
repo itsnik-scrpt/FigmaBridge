@@ -161,6 +161,7 @@ export const IRLayoutSchema: z.ZodType<IRLayout> = z.object({
   itemSpacing: z.number(),
   counterAxisSpacing: z.number().optional(),
   layoutWrap: IRLayoutWrapSchema,
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -449,6 +450,7 @@ export const IRImageRefSchema: z.ZodType<IRImageRef> = z.object({
 
 const IRAssetTypeSchema = z.union([
   z.literal("PNG"),
+  z.literal("JPEG"),
   z.literal("SVG"),
   z.literal("WEBP"),
   z.literal("KTX2"),

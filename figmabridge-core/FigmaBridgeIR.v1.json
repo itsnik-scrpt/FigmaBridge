@@ -89,7 +89,20 @@
         "padding": { "$ref": "#/definitions/IRPadding" },
         "itemSpacing": { "type": "number" },
         "counterAxisSpacing": { "type": "number" },
-        "layoutWrap": { "$ref": "#/definitions/IRLayoutWrap" }
+        "layoutWrap": { "$ref": "#/definitions/IRLayoutWrap" },
+        "position": {
+          "$ref": "#/definitions/IRPosition",
+          "description": "Offset from the parent's top-left corner in pixels; used when the parent's layout mode is NONE."
+        }
+      }
+    },
+    "IRPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
       }
     },
 
@@ -450,7 +463,7 @@
 
     "IRAssetType": {
       "type": "string",
-      "enum": ["PNG", "SVG", "WEBP", "KTX2", "FONT"]
+      "enum": ["PNG", "JPEG", "SVG", "WEBP", "KTX2", "FONT"]
     },
     "IRAsset": {
       "type": "object",

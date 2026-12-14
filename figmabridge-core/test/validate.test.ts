@@ -105,7 +105,9 @@ const INVALID_DOCUMENT_MUTATIONS: Array<[string, string, unknown]> = [
   ["missing radii tokens", "tokens.radii", undefined],
   ["asset hash too short", "assets.0.hash", "abc123"],
   ["asset hash uppercase", "assets.0.hash", "A".repeat(64)],
-  ["unknown asset type", "assets.0.type", "JPEG"],
+  ["unknown asset type", "assets.0.type", "GIF"],
+  ["position missing y", "root.children.3.layout.position.y", undefined],
+  ["non-numeric position", "root.children.3.layout.position.x", "12"],
   ["asset without mimeType", "assets.0.mimeType", undefined],
   ["negative asset width", "assets.0.width", -1],
 ];

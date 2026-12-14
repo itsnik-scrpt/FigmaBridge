@@ -45,6 +45,12 @@ export interface IRPadding {
   left: number;
 }
 
+/** A 2D offset in pixels. */
+export interface IRPosition {
+  x: number;
+  y: number;
+}
+
 export interface IRLayout {
   mode: IRLayoutMode;
   primaryAxisAlign: IRPrimaryAxisAlign;
@@ -57,6 +63,12 @@ export interface IRLayout {
   itemSpacing: number;
   counterAxisSpacing?: number;
   layoutWrap: IRLayoutWrap;
+  /**
+   * Offset of the node's top-left corner from its parent's top-left corner,
+   * in pixels. Receivers use it to place children of a parent whose layout
+   * mode is "NONE"; it is ignored inside auto-layout parents.
+   */
+  position?: IRPosition;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +287,7 @@ export interface IRImageRef {
 // Assets
 // ---------------------------------------------------------------------------
 
-export type IRAssetType = "PNG" | "SVG" | "WEBP" | "KTX2" | "FONT";
+export type IRAssetType = "PNG" | "JPEG" | "SVG" | "WEBP" | "KTX2" | "FONT";
 
 export interface IRAsset {
   hash: string;

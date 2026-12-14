@@ -153,6 +153,7 @@ export function makeRichDocument(): IRDocument {
       itemSpacing: 8,
       counterAxisSpacing: 4,
       layoutWrap: "WRAP",
+      position: { x: 24, y: -8 },
     }),
     style: makeStyle({
       fills: [
@@ -237,6 +238,7 @@ export function makeRichDocument(): IRDocument {
     },
     assets: [
       makeAsset({ url: "https://example.com/hero.png", width: 640, height: 480 }),
+      makeAsset({ hash: "b".repeat(64), type: "JPEG", mimeType: "image/jpeg" }),
       makeAsset({
         hash: "a".repeat(64),
         type: "FONT",
