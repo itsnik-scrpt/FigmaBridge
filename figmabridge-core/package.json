@@ -12,7 +12,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run --coverage",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "fixtures:generate": "vite-node test/generate-fixtures.ts"
   },
   "dependencies": {
     "zod": "^3.22.4"
