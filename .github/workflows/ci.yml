@@ -51,6 +51,9 @@ jobs:
       - name: Test figmabridge-plugin (vitest)
         run: npm test -w figmabridge-plugin
 
+      - name: Check the demo documents are valid IR
+        run: npm run check:demo
+
       - name: Bundle Figma plugin (esbuild)
         run: npm run build -w figmabridge-plugin
 

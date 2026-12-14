@@ -28,8 +28,28 @@
 |---|---|---|
 | **figmabridge-core** | `figmabridge-core/` | Shared TypeScript IR types, `FigmaBridgeIR.v1.json` JSON Schema, zod runtime validators, RFC 6902 diff/patch utilities, WebSocket protocol envelopes. |
 | **figmabridge-plugin** | `figmabridge-plugin/` | Figma plugin (main thread + UI). Recursive `SceneNode` → `IRNode` extractor (auto-layout, styles, effects, typography, vectors, variants), delta streaming on `documentchange` with 150ms debounce, reconnecting WebSocket client in the plugin UI. |
-| **figmabridge-daemon** | `figmabridge-daemon/` | Local relay server (`ws`, port 4300). Client handshake/routing, structural diffing to minimal JSON-Patch payloads, SHA-256-verified asset cache with chokidar watcher, optional PNG→WebP via sharp, heartbeat + graceful shutdown. |
+| **figmabridge-daemon** | `figmabridge-daemon/` | Local relay server (`ws`, port 4300). Client handshake/routing, structural diffing to minimal JSON-Patch payloads, SHA-256-verified asset cache with chokidar watcher, optional PNG→WebP via sharp, heartbeat + graceful shutdown. Also serves the **browser preview receiver** at `http://127.0.0.1:4300/` and cached assets at `/assets/<sha256>`. |
+| **demo** | `demo/` | `npm run demo`: the daemon plus a simulated plugin streaming a sample design, for trying the pipeline without Figma. |
 | **figmabridge-engine-unity** | `figmabridge-engine-unity/` | Unity 2022.3+ package. Thread-safe `ClientWebSocket` receiver, hand-rolled JSON parser + IR POCOs, `IRNode` → `VisualElement`/USS-style converter, font resolution with fallback chain, and **state-preserving hot-reload differ** (preserves event handlers, text input values, focus, scroll offsets across live layout updates). |
+
+## Try it in a minute
+
+No Figma and no game engine needed:
+
+```bash
+npm install
+npm run demo
+```
+
+Then open <http://127.0.0.1:4300/>. The demo starts the daemon and a simulated Figma plugin that keeps editing a sample game menu; the page is the **browser preview receiver**, hot-reloading every change from the daemon's patches.
+
+![The browser preview showing the sample game menu, with the activity panel listing each patch](docs/images/preview.png)
+
+- Blue outlines flash on whatever just changed; unchanged elements are reused, not rebuilt.
+- The activity panel lists every message and how many bytes the patches saved compared with re-sending the whole design.
+- **Fit**, **Highlight changes**, **Light backdrop** and **Activity** toggle the view.
+
+The preview is a real receiver: it speaks the same wire protocol as an engine. Run the actual Figma plugin (below) instead of the demo and the same page shows your own design.
 
 ## Quick Start
 
@@ -62,7 +82,13 @@ In Figma: **Plugins → Development → Import plugin from manifest…** and sel
 
 Select a single frame to sync just that frame; with nothing (or several things) selected, the whole current page is synced. Image fills are sent along with the document.
 
-### 4. Add the Unity receiver
+### 4. Watch it in the browser
+
+Open <http://127.0.0.1:4300/> while the daemon is running. Whatever the plugin syncs appears there and updates as you edit in Figma.
+
+### 5. Add the Unity receiver
+
+> **Status:** the Unity package has not yet been run against the rest of the pipeline in this repository's tests or CI, and it still reads some fields differently from the canonical IR (for example dimension modes and variant properties). Treat it as work in progress; the browser preview is the verified receiver.
 
 Copy `figmabridge-engine-unity/` into your project's `Packages/` folder (or add via Package Manager → "Add package from disk"). Open **Window → FigmaBridge → Receiver**, press **Connect**, and the current Figma page appears as a live UI Toolkit tree. Edit in Figma — layout hot-reloads in Unity while preserving runtime state (input values, focus, scroll positions, event bindings).
 
@@ -106,6 +132,7 @@ The plugin always sends a full snapshot; the daemon diffs it against the previou
 npm test             # all suites: core, daemon, plugin
 npm run typecheck    # sources and tests
 npm run check:vendored   # generated copies of core files must be up to date
+npm run check:demo       # every demo document must be valid IR
 ```
 
 | Module | What the tests cover |
