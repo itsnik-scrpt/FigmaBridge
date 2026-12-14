@@ -117,7 +117,7 @@ async function runExtractionAndNotify(reason: string): Promise<void> {
 
   try {
     const root = pickExtractionRoot();
-    const document = await extractDocument(root);
+    const { document } = await extractDocument(root);
     postToUi({ type: "extraction", reason, document });
   } catch (err) {
     reportError("Extraction failed", err);
