@@ -31,6 +31,10 @@ Requires **Unity 2022.3+** with UI Toolkit / UIElements.
 5. The current design should appear as a UI Toolkit tree, and update as the
    design changes.
 
+A frame with **Clip content** hides its overflow (`overflow: hidden`). The
+`role` a node carries (`BUTTON`) is read into `IRNode.role` but not acted on
+yet: buttons are drawn like any other frame.
+
 Run the daemon **without** `--webp`: Unity cannot decode WebP, and SVG image
 assets are not supported either (use PNG or JPEG image fills).
 

@@ -73,6 +73,8 @@ namespace FigmaBridge.Conformance
                 foreach (IRVariantProperty v in node.variantProperties) variants[v.key] = v.value;
                 d["variantProperties"] = variants;
             }
+            if (node.role != null) d["role"] = node.role;
+            if (node.hasClipsContent) d["clipsContent"] = node.clipsContent;
             return d;
         }
 

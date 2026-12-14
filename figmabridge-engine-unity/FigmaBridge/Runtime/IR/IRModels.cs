@@ -21,6 +21,12 @@ namespace FigmaBridge.IR
         public const string Unknown = "UNKNOWN";
     }
 
+    /// <summary>What a node is for, when it is more than its looks (IRNode.role).</summary>
+    public static class IRNodeRole
+    {
+        public const string Button = "BUTTON";
+    }
+
     public static class IRLayoutMode
     {
         public const string None = "NONE";
@@ -488,6 +494,12 @@ namespace FigmaBridge.IR
         public IRImageRef image;
         public string componentKey;
         public List<IRVariantProperty> variantProperties = new List<IRVariantProperty>();
+        /// <summary>Set when the node was recognised as interactive (see IRNodeRole); null otherwise.</summary>
+        public string role;
+        /// <summary>True when the node hides children that fall outside it (Figma's "Clip content").</summary>
+        public bool clipsContent;
+        /// <summary>False when the document omitted clipsContent (it is optional; absent means false).</summary>
+        public bool hasClipsContent;
         public IRConstraints constraints = new IRConstraints();
     }
 

@@ -98,7 +98,7 @@ Copy `figmabridge-engine-unity/` into your project's `Packages/` folder (or add 
 
 `figmabridge-core/FigmaBridgeIR.v1.json` (JSON Schema draft 2020-12) is the single source of truth:
 
-- **Hierarchy** — tree of `IRNode` with layer order, component variants, constraints.
+- **Hierarchy** — tree of `IRNode` with layer order, component variants, constraints, an optional `role` (`BUTTON` for interactive layers) and `clipsContent`.
 - **Layout (Flexbox-equivalent)** — `HORIZONTAL`/`VERTICAL` direction, `START`/`CENTER`/`END`/`SPACE_BETWEEN` alignment, `FIXED`/`HUG_CONTENT`/`FILL_CONTAINER` sizing, padding, item spacing, wrap.
 - **Styling** — solid + linear/radial gradient fills, borders with per-corner radii, drop/inner shadows, blurs, blend modes, opacity.
 - **Typography** — family, numeric weight, size, line height, letter spacing, alignment, truncation, decoration, case transforms.

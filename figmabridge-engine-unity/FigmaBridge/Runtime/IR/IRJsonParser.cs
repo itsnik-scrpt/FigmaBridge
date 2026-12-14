@@ -733,8 +733,18 @@ namespace FigmaBridge.IR
                 visible = GetBool(d, "visible", true),
                 locked = GetBool(d, "locked", false),
                 opacity = GetFloat(d, "opacity", 1f),
-                componentKey = GetString(d, "componentKey", null)
+                componentKey = GetString(d, "componentKey", null),
+                clipsContent = GetBool(d, "clipsContent", false),
+                hasClipsContent = d.ContainsKey("clipsContent")
             };
+
+            // An unrecognised role is dropped: the node is still drawn as an
+            // ordinary frame, which is what receivers without that role do.
+            string role = GetString(d, "role", null);
+            if (role != null)
+            {
+                node.role = ParseEnum(role, new[] { IRNodeRole.Button }, null, "IRNode.role");
+            }
 
             node.type = ParseNodeType(GetString(d, "type", IRNodeType.Frame));
 

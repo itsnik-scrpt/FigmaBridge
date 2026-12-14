@@ -171,6 +171,8 @@ namespace FigmaBridge.UI
                 element.style.display = DisplayStyle.Flex;
             }
             element.style.opacity = Mathf.Clamp01(node.opacity);
+            // "Clip content": hide whatever of the children falls outside.
+            element.style.overflow = node.clipsContent ? Overflow.Hidden : Overflow.Visible;
         }
 
         private static void ApplyLayout(VisualElement element, IRLayout layout, BuildContext ctx)
