@@ -547,6 +547,14 @@
           "type": "object",
           "additionalProperties": { "type": "string" }
         },
+        "role": {
+          "description": "What the node is for, when it is more than its looks. BUTTON: something the user clicks or taps.",
+          "enum": ["BUTTON"]
+        },
+        "clipsContent": {
+          "description": "True when the node hides whatever of its children falls outside it, following its corner radius. Absent means false.",
+          "type": "boolean"
+        },
         "constraints": { "$ref": "#/definitions/IRConstraints" }
       }
     },

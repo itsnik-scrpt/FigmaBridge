@@ -141,6 +141,8 @@ export function makeRichDocument(): IRDocument {
     type: "INSTANCE",
     componentKey: "button-key",
     variantProperties: { State: "Hover", Size: "Large" },
+    role: "BUTTON",
+    clipsContent: true,
     layout: makeLayout({
       mode: "HORIZONTAL",
       primaryAxisAlign: "SPACE_BETWEEN",

@@ -120,6 +120,14 @@ layer and background blur; opacity and blend modes; text (font, weight,
 size, line height, letter spacing, alignment, case, decoration); vector
 shapes as filled paths.
 
+**Buttons** are recognised and marked, so engines can make them clickable:
+a frame, component or instance holding one short label (and at most a
+couple of icons) that is filled or outlined and button-sized, or any such
+layer named like a button ("Cart button", "Filter chip", "btn-primary").
+Cards, lists and navigation bars are not. The preview gives buttons a
+pointer cursor and hover and press feedback. **Clip content** is carried
+too.
+
 Vector shapes and text layers that contain an emoji also travel as a
 transparent picture rendered by Figma, for engines that cannot draw them
 (Unreal uses it). A picture is only rendered again when the layer's look
@@ -128,7 +136,7 @@ changes, not when it moves.
 **Not carried yet:**
 
 - rotation and flips
-- "Clip content", masks
+- masks
 - layers set to *absolute position* inside an auto-layout frame (they are
   laid out in the flow instead)
 - several text styles inside one text layer (the first character's style is

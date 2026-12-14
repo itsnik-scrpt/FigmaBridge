@@ -1,6 +1,8 @@
 #include "FigmaBridgeWidgetBuilder.h"
 
 #include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -157,7 +159,12 @@ namespace
 		return Brush;
 	}
 
-	FSlateBrush MakeBrush(const TSharedPtr<FJsonObject>& Node, const FFigmaBridgeBuildContext& Context, FVector2D Size)
+	/**
+	 * InheritedRadii: the rounding of a clipping parent's corners this node
+	 * touches. Slate clips to rectangles only, so a photo filling a rounded
+	 * card is given the card's rounding instead of being cut by it.
+	 */
+	FSlateBrush MakeBrush(const TSharedPtr<FJsonObject>& Node, const FFigmaBridgeBuildContext& Context, FVector2D Size, const FVector4& InheritedRadii)
 	{
 		const TSharedPtr<FJsonObject> Style = Obj(Node, TEXT("style"));
 		const TSharedPtr<FJsonObject> Fill = TopPaint(Style, TEXT("fills"));
@@ -167,11 +174,17 @@ namespace
 		FLinearColor StrokeColor = FLinearColor::Transparent;
 		const bool bHasStroke = StrokeWeight > 0.0f && PaintColor(Stroke, StrokeColor);
 
+		FVector4 Radii = CornerRadii(Style);
+		if (Radii.X <= 0.0 && Radii.Y <= 0.0 && Radii.Z <= 0.0 && Radii.W <= 0.0)
+		{
+			Radii = InheritedRadii;
+		}
+
 		FSlateBrush Brush;
 		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
 		Brush.TintColor = FSlateColor(FLinearColor::Transparent);
 		Brush.OutlineSettings = FSlateBrushOutlineSettings(
-			CornerRadii(Style), FSlateColor(StrokeColor), bHasStroke ? StrokeWeight : 0.0f);
+			Radii, FSlateColor(StrokeColor), bHasStroke ? StrokeWeight : 0.0f);
 
 		// An image comes either from an IMAGE paint or from an IMAGE node's own reference.
 		FString ImageHash;
@@ -203,6 +216,66 @@ namespace
 			Brush.DrawAs = ESlateBrushDrawType::NoDrawType;
 		}
 		return Brush;
+	}
+
+	enum class EShade : uint8 { Hovered, Pressed, Disabled };
+
+	/** A button state's brush, derived from the design's own look. */
+	FSlateBrush Shade(const FSlateBrush& Normal, EShade State)
+	{
+		FSlateBrush Result = Normal;
+		const FLinearColor Tint = Normal.TintColor.GetSpecifiedColor();
+
+		if (State == EShade::Disabled)
+		{
+			Result.TintColor = FSlateColor(FLinearColor(Tint.R, Tint.G, Tint.B, Tint.A * 0.5f));
+			return Result;
+		}
+
+		if (Normal.GetResourceObject() != nullptr)
+		{
+			// A picture can only be darkened by its tint.
+			const float Factor = State == EShade::Hovered ? 0.9f : 0.78f;
+			Result.TintColor = FSlateColor(FLinearColor(Tint.R * Factor, Tint.G * Factor, Tint.B * Factor, Tint.A));
+		}
+		else if (Tint.A < 0.01f)
+		{
+			// Outlined or bare buttons get a faint wash so the state shows.
+			Result.DrawAs = ESlateBrushDrawType::RoundedBox;
+			Result.TintColor = FSlateColor(FLinearColor(0.0f, 0.0f, 0.0f, State == EShade::Hovered ? 0.06f : 0.12f));
+		}
+		else
+		{
+			// Dark fills lighten on hover; light fills darken slightly. Pressed always darkens.
+			const bool bDark = Tint.GetLuminance() < 0.35f;
+			const FLinearColor Target = State == EShade::Hovered && bDark ? FLinearColor::White : FLinearColor::Black;
+			const float Amount = State == EShade::Hovered ? (bDark ? 0.14f : 0.06f) : 0.16f;
+			FLinearColor Mixed = FLinearColor::LerpUsingHSV(Tint, Target, 0.0f) * (1.0f - Amount) + Target * Amount;
+			Mixed.A = Tint.A;
+			Result.TintColor = FSlateColor(Mixed);
+		}
+		return Result;
+	}
+
+	/** Which of a parent's rounded corners a child rectangle sits in; the others come back as 0. */
+	FVector4 TouchedCorners(const FVector4& ParentRadii, FVector2D ParentSize, FVector2D ChildPosition, FVector2D ChildSize)
+	{
+		const double Slack = 0.5;
+		const bool bLeft = ChildPosition.X <= Slack;
+		const bool bTop = ChildPosition.Y <= Slack;
+		const bool bRight = ChildPosition.X + ChildSize.X >= ParentSize.X - Slack;
+		const bool bBottom = ChildPosition.Y + ChildSize.Y >= ParentSize.Y - Slack;
+		return FVector4(
+			bTop && bLeft ? ParentRadii.X : 0.0,
+			bTop && bRight ? ParentRadii.Y : 0.0,
+			bBottom && bRight ? ParentRadii.Z : 0.0,
+			bBottom && bLeft ? ParentRadii.W : 0.0);
+	}
+
+	FVector2D NodeSize(const TSharedPtr<FJsonObject>& Node)
+	{
+		const TSharedPtr<FJsonObject> Layout = Obj(Node, TEXT("layout"));
+		return FVector2D(Num(Obj(Layout, TEXT("width")), TEXT("value")), Num(Obj(Layout, TEXT("height")), TEXT("value")));
 	}
 
 	EHorizontalAlignment ToHAlign(const FString& Align)
@@ -256,6 +329,10 @@ WidgetType* FFigmaBridgeWidgetBuilder::NewWidget(const TSharedPtr<FJsonObject>& 
 
 UWidget* FFigmaBridgeWidgetBuilder::Build(const TSharedPtr<FJsonObject>& Node)
 {
+	// Set by the parent just before this call; consumed here so it never leaks to a sibling.
+	const FVector4 Inherited = InheritedRadii;
+	InheritedRadii = FVector4(0.0, 0.0, 0.0, 0.0);
+
 	if (Context.Reuse)
 	{
 		if (UWidget* Existing = Context.Reuse(Node))
@@ -277,7 +354,7 @@ UWidget* FFigmaBridgeWidgetBuilder::Build(const TSharedPtr<FJsonObject>& Node)
 		Picture = PictureHash.IsEmpty() ? nullptr : Context.FindTexture(PictureHash);
 	}
 
-	UWidget* Built = bIsText && !Picture ? BuildText(Node, Layout) : BuildContainer(Node, Layout, Picture);
+	UWidget* Built = bIsText && !Picture ? BuildText(Node, Layout) : BuildContainer(Node, Layout, Picture, Inherited);
 	Built->SetRenderOpacity(static_cast<float>(FMath::Clamp(Num(Node, TEXT("opacity"), 1.0), 0.0, 1.0)));
 
 	if (Context.Built)
@@ -359,8 +436,9 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildText(const TSharedPtr<FJsonObject>& Nod
 	return Box;
 }
 
-UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout, UTexture2D* Picture)
+UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout, UTexture2D* Picture, const FVector4& Inherited)
 {
+	const bool bClips = Flag(Node, TEXT("clipsContent"), false);
 	const FString Mode = Str(Layout, TEXT("mode"));
 	const bool bHorizontal = Mode == TEXT("HORIZONTAL");
 	const bool bAutoLayout = bHorizontal || Mode == TEXT("VERTICAL");
@@ -381,19 +459,20 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 		}
 	}
 
-	UBorder* Background = NewWidget<UBorder>(Node, TEXT("_Fill"));
-	Background->SetBrush(Picture ? PictureBrush(Picture, Size) : MakeBrush(Node, Context, Size));
-	Background->SetBrushColor(FLinearColor::White);
-	Background->SetHorizontalAlignment(HAlign_Fill);
-	Background->SetVerticalAlignment(VAlign_Fill);
-	Background->SetPadding(FMargin(0.0f));
+	const FSlateBrush Brush = Picture ? PictureBrush(Picture, Size) : MakeBrush(Node, Context, Size, Inherited);
+	UWidget* Content = nullptr;
+	FMargin ContentPadding(0.0f);
+
+	// The rounding children of a clipping node take on where they reach its corners.
+	const FVector4 ClipRadii = bClips ? Brush.OutlineSettings.CornerRadii : FVector4(0.0, 0.0, 0.0, 0.0);
+	const bool bRoundedClip = bClips && !Picture && (ClipRadii.X > 0.0 || ClipRadii.Y > 0.0 || ClipRadii.Z > 0.0 || ClipRadii.W > 0.0);
 
 	if (Children.Num() > 0 && bAutoLayout)
 	{
 		const TSharedPtr<FJsonObject> Padding = Obj(Layout, TEXT("padding"));
-		Background->SetPadding(FMargin(
+		ContentPadding = FMargin(
 			static_cast<float>(Num(Padding, TEXT("left"))), static_cast<float>(Num(Padding, TEXT("top"))),
-			static_cast<float>(Num(Padding, TEXT("right"))), static_cast<float>(Num(Padding, TEXT("bottom")))));
+			static_cast<float>(Num(Padding, TEXT("right"))), static_cast<float>(Num(Padding, TEXT("bottom"))));
 
 		const float Spacing = static_cast<float>(Num(Layout, TEXT("itemSpacing")));
 		const FString PrimaryAlign = Str(Layout, TEXT("primaryAxisAlign"));
@@ -407,7 +486,7 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 			{
 				Wrap->AddChildToWrapBox(Build(Child));
 			}
-			Background->SetContent(Wrap);
+			Content = Wrap;
 		}
 		else
 		{
@@ -457,9 +536,21 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 			{
 				AddSpacer();
 			}
+			// Where each child sits, roughly, for the clipping corners: boxes
+			// lay children out from the start, separated by the spacing.
+			double Cursor = bHorizontal ? ContentPadding.Left : ContentPadding.Top;
 			for (int32 Index = 0; Index < Children.Num(); ++Index)
 			{
 				const TSharedPtr<FJsonObject> ChildLayout = Obj(Children[Index], TEXT("layout"));
+				const FVector2D ChildSize = NodeSize(Children[Index]);
+				if (bRoundedClip)
+				{
+					const FVector2D ChildPosition = bHorizontal
+						? FVector2D(Cursor, ContentPadding.Top)
+						: FVector2D(ContentPadding.Left, Cursor);
+					InheritedRadii = TouchedCorners(ClipRadii, Size, ChildPosition, ChildSize);
+				}
+				Cursor += (bHorizontal ? ChildSize.X : ChildSize.Y) + Spacing;
 				const bool bFill = Str(Obj(ChildLayout, PrimaryKey), TEXT("mode")) == TEXT("FILL_CONTAINER");
 				const bool bStretch = Str(Obj(ChildLayout, CounterKey), TEXT("mode")) == TEXT("FILL_CONTAINER");
 				if (Index > 0 && bSpacers && PrimaryAlign == TEXT("SPACE_BETWEEN"))
@@ -472,7 +563,7 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 			{
 				AddSpacer();
 			}
-			Background->SetContent(Box);
+			Content = Box;
 		}
 	}
 	else if (Children.Num() > 0)
@@ -482,13 +573,57 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 		for (const TSharedPtr<FJsonObject>& Child : Children)
 		{
 			const TSharedPtr<FJsonObject> Position = Obj(Obj(Child, TEXT("layout")), TEXT("position"));
+			if (bRoundedClip)
+			{
+				InheritedRadii = TouchedCorners(ClipRadii, Size, FVector2D(Num(Position, TEXT("x")), Num(Position, TEXT("y"))), NodeSize(Child));
+			}
 			UCanvasPanelSlot* CanvasSlot = Canvas->AddChildToCanvas(Build(Child));
 			CanvasSlot->SetAnchors(FAnchors(0.0f, 0.0f, 0.0f, 0.0f));
 			CanvasSlot->SetPosition(FVector2D(Num(Position, TEXT("x")), Num(Position, TEXT("y"))));
 			// The child's own size box carries its size.
 			CanvasSlot->SetAutoSize(true);
 		}
-		Background->SetContent(Canvas);
+		Content = Canvas;
+	}
+
+	// The node's own surface: a UMG Button for layers the plugin recognised
+	// as buttons, so they are clickable with hover and pressed states;
+	// otherwise a Border.
+	UWidget* Surface = nullptr;
+	if (Str(Node, TEXT("role")) == TEXT("BUTTON"))
+	{
+		FButtonStyle Style;
+		Style.SetNormal(Brush)
+			.SetHovered(Shade(Brush, EShade::Hovered))
+			.SetPressed(Shade(Brush, EShade::Pressed))
+			.SetDisabled(Shade(Brush, EShade::Disabled))
+			.SetNormalPadding(FMargin(0.0f))
+			.SetPressedPadding(FMargin(0.0f));
+
+		UButton* Button = NewWidget<UButton>(Node, TEXT("_Button"));
+		Button->SetStyle(Style);
+		if (Content)
+		{
+			UButtonSlot* ButtonSlot = Cast<UButtonSlot>(Button->SetContent(Content));
+			if (ButtonSlot)
+			{
+				ButtonSlot->SetPadding(ContentPadding);
+				ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
+				ButtonSlot->SetVerticalAlignment(VAlign_Fill);
+			}
+		}
+		Surface = Button;
+	}
+	else
+	{
+		UBorder* Background = NewWidget<UBorder>(Node, TEXT("_Fill"));
+		Background->SetBrush(Brush);
+		Background->SetBrushColor(FLinearColor::White);
+		Background->SetHorizontalAlignment(HAlign_Fill);
+		Background->SetVerticalAlignment(VAlign_Fill);
+		Background->SetPadding(ContentPadding);
+		Background->SetContent(Content);
+		Surface = Background;
 	}
 
 	// Auto-layout containers may hug their content; canvases and leaves have
@@ -505,6 +640,11 @@ UWidget* FFigmaBridgeWidgetBuilder::BuildContainer(const TSharedPtr<FJsonObject>
 	{
 		Box->SetHeightOverride(static_cast<float>(Size.Y));
 	}
-	Box->SetContent(Background);
+	if (bClips)
+	{
+		// Rectangular clip; rounded corners are handled by the children's own rounding.
+		Surface->SetClipping(EWidgetClipping::ClipToBounds);
+	}
+	Box->SetContent(Surface);
 	return Box;
 }

@@ -511,6 +511,24 @@ describe("extractDocument", () => {
     expect(containsEmoji("")).toBe(false);
   });
 
+  it("carries Clip content for frames that clip children, and marks buttons", async () => {
+    const frame = node("FRAME", { name: "Page" }, [
+      node("FRAME", { name: "Card", clipsContent: true, cornerRadius: 12 }, [node("RECTANGLE", { name: "Photo" })]),
+      node("FRAME", { name: "Loose", clipsContent: false }, [node("RECTANGLE", { name: "Inner" })]),
+      node("FRAME", { name: "Empty clip", clipsContent: true }),
+      node("FRAME", { name: "Cart button", width: 126, height: 48 }, [text({ name: "Basket", characters: "Basket (3)" })]),
+    ]);
+    installFigma(node("PAGE", {}, [frame]));
+
+    const { document } = await extract(frame);
+
+    expect(find(document.root, "Card").clipsContent).toBe(true);
+    expect(find(document.root, "Loose").clipsContent).toBeUndefined();
+    expect(find(document.root, "Empty clip").clipsContent).toBeUndefined();
+    expect(find(document.root, "Cart button").role).toBe("BUTTON");
+    expect(find(document.root, "Card").role).toBeUndefined();
+  });
+
   it("rebases the children of a group onto the group", async () => {
     const frame = node("FRAME", { name: "Frame" }, [
       node("GROUP", { name: "Group", x: 40, y: 60 }, [node("RECTANGLE", { name: "Inner", x: 50, y: 75 })]),

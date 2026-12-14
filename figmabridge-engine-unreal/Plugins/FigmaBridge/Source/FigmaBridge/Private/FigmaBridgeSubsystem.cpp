@@ -110,6 +110,12 @@ int32 UFigmaBridgeSubsystem::GetNodeCount() const
 	return 0;
 }
 
+void UFigmaBridgeSubsystem::SetDocument(const TSharedPtr<FJsonObject>& NewDocument)
+{
+	Document = NewDocument;
+	OnDocumentChanged.Broadcast();
+}
+
 UTexture2D* UFigmaBridgeSubsystem::FindTexture(const FString& Hash) const
 {
 	const TObjectPtr<UTexture2D>* Found = Textures.Find(Hash);

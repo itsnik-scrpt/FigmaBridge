@@ -20,6 +20,8 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/Button.h"
+#include "Components/ScaleBox.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WidgetBlueprint.h"
 
@@ -145,6 +147,25 @@ int32 UFigmaBridgeProbeCommandlet::Main(const FString& Params)
 		}
 	}
 
+	// -Document=<file.json>: use a saved document instead of the daemon's,
+	// keeping the images the daemon sent (they are looked up by hash).
+	FString DocumentFile;
+	if (bConnected && FParse::Value(*Params, TEXT("Document="), DocumentFile))
+	{
+		FString Text;
+		TSharedPtr<FJsonObject> Loaded;
+		if (FFileHelper::LoadFileToString(Text, *DocumentFile) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Loaded) && Loaded.IsValid())
+		{
+			Bridge->SetDocument(Loaded);
+			UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: using the document in %s"), *DocumentFile);
+		}
+		else
+		{
+			UE_LOG(LogFigmaBridgeProbe, Error, TEXT("PROBE: FAIL could not read a document from %s"), *DocumentFile);
+			++Failures;
+		}
+	}
+
 	if (!bConnected)
 	{
 		UE_LOG(LogFigmaBridgeProbe, Error, TEXT("PROBE: FAIL could not connect (%s). Is the daemon running?"), *Bridge->GetLastError());
@@ -182,9 +203,20 @@ int32 UFigmaBridgeProbeCommandlet::Main(const FString& Params)
 				TArray<UWidget*> Widgets;
 				Imported.WidgetBlueprint->WidgetTree->GetAllWidgets(Widgets);
 				const bool bCompiled = Imported.WidgetBlueprint->Status != BS_Error;
-				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: Widget Blueprint %s: %d widgets, %s"),
-					*Imported.WidgetBlueprint->GetPathName(), Widgets.Num(), bCompiled ? TEXT("compiles") : TEXT("does NOT compile"));
-				if (!bCompiled || Widgets.Num() == 0)
+				int32 Buttons = 0;
+				int32 Clipping = 0;
+				for (const UWidget* Widget : Widgets)
+				{
+					Buttons += Widget->IsA<UButton>() ? 1 : 0;
+					Clipping += Widget->GetClipping() == EWidgetClipping::ClipToBounds ? 1 : 0;
+				}
+				const UWidget* Root = Imported.WidgetBlueprint->WidgetTree->RootWidget;
+				const bool bFits = Root && Root->IsA<UScaleBox>();
+				UE_LOG(LogFigmaBridgeProbe, Display, TEXT("PROBE: Widget Blueprint %s: %d widgets, %d buttons, %d clipping, root %s, %s"),
+					*Imported.WidgetBlueprint->GetPathName(), Widgets.Num(), Buttons, Clipping,
+					bFits ? TEXT("fits to screen") : TEXT("does NOT fit to screen"),
+					bCompiled ? TEXT("compiles") : TEXT("does NOT compile"));
+				if (!bCompiled || Widgets.Num() == 0 || !bFits)
 				{
 					++Failures;
 				}

@@ -518,6 +518,8 @@ export const IRNodeSchema: z.ZodType<IRNode> = z.lazy(() =>
     image: IRImageRefSchema.optional(),
     componentKey: z.string().optional(),
     variantProperties: z.record(z.string(), z.string()).optional(),
+    role: z.literal("BUTTON").optional(),
+    clipsContent: z.boolean().optional(),
     constraints: IRConstraintsSchema,
   })
 );

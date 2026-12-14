@@ -7,6 +7,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/ScaleBox.h"
 #include "Components/Widget.h"
 #include "Engine/Font.h"
 #include "Engine/FontFace.h"
@@ -347,10 +348,29 @@ FFigmaBridgeImportResult FFigmaBridgeImporter::Import(UFigmaBridgeSubsystem& Bri
 		return Found ? *Found : nullptr;
 	};
 
-	Blueprint->WidgetTree->RootWidget = FFigmaBridgeWidgetBuilder(MoveTemp(Context)).Build(Root);
+	UWidget* Design = FFigmaBridgeWidgetBuilder(MoveTemp(Context)).Build(Root);
+
+	// The design keeps its own proportions and is scaled to whatever screen
+	// it is shown on: a 1920x1080 frame fills a 1080p screen exactly, and
+	// smaller or larger frames grow or shrink to fit, centred.
+	UScaleBox* FitToScreen = Blueprint->WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(), TEXT("FitToScreen"));
+	FitToScreen->SetStretch(EStretch::ScaleToFit);
+	FitToScreen->SetStretchDirection(EStretchDirection::Both);
+	FitToScreen->SetContent(Design);
+	Blueprint->WidgetTree->RootWidget = FitToScreen;
 
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+
+	// Preview the widget in the designer at 1080p.
+	if (Blueprint->GeneratedClass)
+	{
+		if (UUserWidget* Defaults = Blueprint->GeneratedClass->GetDefaultObject<UUserWidget>())
+		{
+			Defaults->DesignSizeMode = EDesignPreviewSizeMode::Custom;
+			Defaults->DesignTimeSize = FVector2D(1920.0, 1080.0);
+		}
+	}
 	FinishAsset(Blueprint, bNewBlueprint, PackagesToSave);
 
 	UEditorLoadingAndSavingUtils::SavePackages(PackagesToSave, /*bOnlyDirty*/ false);

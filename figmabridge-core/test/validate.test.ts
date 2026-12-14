@@ -99,6 +99,8 @@ const INVALID_DOCUMENT_MUTATIONS: Array<[string, string, unknown]> = [
   ["image ref without hash", "root.children.2.image.imageHash", undefined],
   ["non-string variant property", "root.children.3.variantProperties.State", true],
   ["non-string componentKey", "root.children.3.componentKey", 7],
+  ["unknown node role", "root.children.3.role", "LINK"],
+  ["non-boolean clipsContent", "root.children.3.clipsContent", "yes"],
   ["token color out of range", "tokens.colors.brand/primary.b", 9],
   ["token typography weight out of range", "tokens.typography.heading/l.fontWeight", 1000],
   ["token spacing not a number", "tokens.spacing.sm", "4"],

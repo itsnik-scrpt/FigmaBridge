@@ -339,6 +339,10 @@ export interface IRNode {
   image?: IRImageRef;
   componentKey?: string;
   variantProperties?: Record<string, string>;
+  /** "BUTTON" when the node was recognised as something the user clicks. */
+  role?: "BUTTON";
+  /** True when the node clips its children to its bounds and corner radius. */
+  clipsContent?: boolean;
   constraints: IRConstraints;
 }
 

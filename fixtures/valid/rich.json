@@ -453,7 +453,9 @@
         "variantProperties": {
           "State": "Hover",
           "Size": "Large"
-        }
+        },
+        "role": "BUTTON",
+        "clipsContent": true
       },
       {
         "id": "1:7",

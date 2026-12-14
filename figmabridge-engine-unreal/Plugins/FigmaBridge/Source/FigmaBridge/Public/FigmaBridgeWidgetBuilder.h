@@ -49,7 +49,7 @@ public:
 	UWidget* Build(const TSharedPtr<FJsonObject>& Node);
 
 private:
-	UWidget* BuildContainer(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout, UTexture2D* Picture);
+	UWidget* BuildContainer(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout, UTexture2D* Picture, const FVector4& Inherited);
 	UWidget* BuildText(const TSharedPtr<FJsonObject>& Node, const TSharedPtr<FJsonObject>& Layout);
 
 	template <typename WidgetType>
@@ -58,4 +58,7 @@ private:
 	UObject* NewWidgetObject(UClass* Class, const TSharedPtr<FJsonObject>& Node, const TCHAR* Suffix);
 
 	FFigmaBridgeBuildContext Context;
+
+	/** Corner rounding a clipping parent hands to the child it is about to build. */
+	FVector4 InheritedRadii = FVector4(0.0, 0.0, 0.0, 0.0);
 };

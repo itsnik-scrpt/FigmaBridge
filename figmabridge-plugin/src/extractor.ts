@@ -785,6 +785,55 @@ async function rasterize(node: SceneNode, irNode: IRNode): Promise<string | null
   }
 }
 
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
+
+/** Layer names that say "this is clicked", as whole words: "Cart button", "btn-primary", "Filter chip". */
+const BUTTON_NAME_PATTERN = /(^|[^a-z])(button|btn|cta|chip|pill|toggle|tab)([^a-z]|$)/i;
+
+/** Names that look like a button word but describe something else. */
+const NOT_BUTTON_NAME_PATTERN = /(^|[^a-z])(tab ?bar|tabs|table|toolbar|button ?group|buttons)([^a-z]|$)/i;
+
+function hasVisiblePaint(paints: readonly IRPaint[]): boolean {
+  return paints.some((paint) => paint.visible !== false && (paint.opacity === undefined || paint.opacity > 0));
+}
+
+/**
+ * Whether a converted node looks like a button: a frame, component or
+ * instance holding one short text label (plus, at most, icons), drawn as a
+ * filled or outlined shape of button size. A layer named like a button
+ * ("Cart button", "Filter chip") also counts when it holds a label or an icon.
+ */
+export function isButtonLike(node: IRNode): boolean {
+  if (node.type !== "FRAME" && node.type !== "COMPONENT" && node.type !== "INSTANCE") {
+    return false;
+  }
+  if (NOT_BUTTON_NAME_PATTERN.test(node.name)) {
+    return false;
+  }
+
+  const visible = node.children.filter((child) => child.visible);
+  const labels = visible.filter((child) => child.type === "TEXT");
+  const icons = visible.filter((child) => child.type === "VECTOR" || child.type === "IMAGE" || (child.type !== "TEXT" && child.children.length === 0));
+  const onlyLabelAndIcons = labels.length + icons.length === visible.length && icons.length <= 2;
+  if (!onlyLabelAndIcons || labels.length > 1 || (labels.length === 0 && icons.length === 0)) {
+    return false;
+  }
+
+  if (BUTTON_NAME_PATTERN.test(node.name)) {
+    return true;
+  }
+
+  const label = labels[0];
+  const shortLabel = label !== undefined && label.text !== undefined && label.text.characters.trim().length > 0 && label.text.characters.length <= 40;
+  const width = node.layout.width.value;
+  const height = node.layout.height.value;
+  const buttonSized = height >= 16 && height <= 96 && width >= height * 0.75 && width <= 480;
+  const drawn = hasVisiblePaint(node.style.fills) || (node.style.strokeWeight > 0 && hasVisiblePaint(node.style.strokes));
+  return shortLabel && buttonSized && drawn;
+}
+
 async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<IRNode | null> {
   const style = extractStyle(node, imageHashes);
   const image = findImageRef(style);
@@ -835,6 +884,12 @@ async function convertNode(node: SceneNode, imageHashes: Set<string>): Promise<I
     if (key) {
       irNode.image = { imageHash: key, scaleMode: "STRETCH" };
     }
+  }
+  if (isButtonLike(irNode)) {
+    irNode.role = "BUTTON";
+  }
+  if ("clipsContent" in node && node.clipsContent === true && children.length > 0) {
+    irNode.clipsContent = true;
   }
   const componentKey = await readComponentKey(node);
   if (componentKey) {

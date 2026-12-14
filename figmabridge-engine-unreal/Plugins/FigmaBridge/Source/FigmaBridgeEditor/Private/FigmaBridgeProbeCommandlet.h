@@ -10,6 +10,10 @@
  *   UnrealEditor-Cmd.exe <project>.uproject -run=FigmaBridgeProbe
  *       [-Host=127.0.0.1] [-Port=4300] [-Seconds=10]
  *       [-Fixtures=<repo>/fixtures/patch] [-NoConnect] [-Import]
+ *       [-Document=<file.json>]
+ *
+ * -Document uses a document saved to disk instead of the daemon's (images
+ * still come from the daemon).
  *
  * -Import also saves the received design into the project, as the
  * "Import to project" button does, and checks the Widget Blueprint compiles.

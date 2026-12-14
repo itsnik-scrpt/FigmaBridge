@@ -55,11 +55,24 @@ under `/Game/FigmaBridge/<Design name>/`:
 
 | Asset | What it is |
 |---|---|
-| `WBP_<Design>` | A Widget Blueprint laid out like the design, with widgets named after your layers. It opens when the import finishes |
+| `WBP_<Design>` | A Widget Blueprint laid out like the design, with widgets named after your layers. It opens when the import finishes, previewed at 1920 × 1080 |
 | `Textures/T_*` | Every image, icon and emoji picture, set up for UI: UI texture group, no mipmaps, `UserInterface2D` compression, transparency kept |
 | `Fonts/FF_*`, `Fonts/Font_*` | A Font Face (with the font file embedded) and a Font for every font face the design uses |
 
 Importing the same design again updates those assets in place.
+
+**Screen size.** The design sits inside a Scale Box named `FitToScreen`
+that scales it to the screen, keeping its proportions and centring it. A
+frame drawn at 1920 × 1080 in Figma fills a 1080p screen exactly and
+scales with it at other resolutions; a frame of another shape (a
+1440 × 1024 web page, say) is scaled until it touches two edges. To fill
+the width instead, change the Scale Box's Stretch to *Scale to Fit X*.
+
+**Buttons.** Layers the Figma plugin recognised as buttons become UMG
+Buttons, named after the layer with `_Button` at the end, so you can bind
+**On Clicked** to them in the Widget Blueprint. Their look in Figma is the
+normal state; hovered and pressed states are derived from it (lighter or
+darker, or a faint wash for outlined buttons).
 
 **Fonts.** Figma uses its own copies of Google fonts, so a font that looks
 fine in Figma is often not installed in Windows. The importer looks for
@@ -106,7 +119,8 @@ this passed:
   Blueprint compiles.
 
 Options: `-Host=`, `-Port=`, `-Seconds=` (how long to wait, default 10),
-`-NoConnect` (fixtures only) and `-Import`.
+`-NoConnect` (fixtures only), `-Import`, and `-Document=<file.json>` to
+use a document saved to disk instead of the daemon's.
 
 The probe needs the editor to be closed: Unreal will not compile the plugin
 while Live Coding is running in an open editor.
@@ -126,6 +140,8 @@ while Live Coding is running in an open editor.
 | Vector shape (icon) | A Border showing the picture Figma rendered of it |
 | Text | Text Block in the design's font: size, weight, italic, colour, alignment, case, letter spacing, wrapping |
 | Text with emoji | A Border showing the picture Figma rendered of it |
+| Button (recognised by the plugin) | A Button with normal, hovered and pressed styles |
+| Clip content | Clip to bounds; a child sitting in a rounded corner is given that rounding |
 | Opacity | Render opacity |
 
 Updates are incremental. Applying a patch produces a document that shares
@@ -137,6 +153,9 @@ subtree did not change is kept and only re-attached to its parent.
 - **Icons and emoji are pictures**, so their colour cannot be changed in
   Unreal, and text with an emoji cannot be edited there.
 - **Gradients** are drawn as a flat colour, using the first stop.
+- **Rounded clipping** is approximated: Slate clips to rectangles, so only
+  children that sit in a rounded corner get rounded; a child crossing a
+  rounded edge elsewhere is cut square.
 - **Fonts**: a font that is neither in the project's `Fonts` folder nor
   installed falls back to the engine's default font, so text can wrap
   differently. Line height and vertical text alignment are ignored. Font

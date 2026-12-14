@@ -105,6 +105,10 @@
   /* Rendered IR nodes */
   .ir { box-sizing: border-box; margin: 0; min-width: 0; min-height: 0; flex: none; }
   .ir-text { white-space: pre-wrap; overflow-wrap: break-word; }
+  /* Layers the plugin recognised as buttons respond like buttons. */
+  .ir-button { cursor: pointer; transition: filter 120ms ease, transform 80ms ease; }
+  .ir-button:hover { filter: brightness(1.08) saturate(1.05); }
+  .ir-button:active { transform: scale(0.97); filter: brightness(0.94); }
   .ir svg { display: block; overflow: visible; position: absolute; left: 0; top: 0; }
   @keyframes fb-flash {
     0% { outline-color: rgba(91, 157, 255, 0.95); }
@@ -479,6 +483,8 @@
       s.borderRadius = px(radius.topLeft) + " " + px(radius.topRight) + " " +
         px(radius.bottomRight) + " " + px(radius.bottomLeft);
     }
+    // "Clip content": children are cut to the node's box and rounded corners.
+    if (node.clipsContent) s.overflow = "hidden";
 
     var shadows = [], textShadows = [], filters = [];
     var stroke = firstVisible(style.strokes);
@@ -610,7 +616,14 @@
     var isText = node.type === "TEXT" && node.text;
     var isVector = node.type === "VECTOR" && node.vector &&
       (node.vector.fillGeometry.length > 0 || node.vector.strokeGeometry.length > 0);
-    element.className = "ir" + (isText ? " ir-text" : "");
+    var isButton = node.role === "BUTTON";
+    element.className = "ir" + (isText ? " ir-text" : "") + (isButton ? " ir-button" : "");
+    if (isButton) {
+      element.setAttribute("role", "button");
+      element.title = "Button: " + node.name;
+    } else {
+      element.removeAttribute("role");
+    }
 
     if (isText) {
       if (element.__text !== node.text.characters) {

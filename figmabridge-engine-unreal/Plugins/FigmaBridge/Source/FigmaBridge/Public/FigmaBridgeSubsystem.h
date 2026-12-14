@@ -85,6 +85,9 @@ public:
 	/** The current IR document (see figmabridge-core/src/ir.ts), or null before the first sync. */
 	TSharedPtr<FJsonObject> GetDocument() const { return Document; }
 
+	/** Shows a document that did not come from the daemon, such as one saved to disk. */
+	void SetDocument(const TSharedPtr<FJsonObject>& NewDocument);
+
 	/** The texture for an image hash, or null while it has not arrived. */
 	UTexture2D* FindTexture(const FString& Hash) const;
 

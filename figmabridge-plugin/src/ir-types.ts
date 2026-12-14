@@ -382,6 +382,13 @@ export type IRNodeType =
   | "COMPONENT"
   | "INSTANCE";
 
+/**
+ * What a node is for, when it is more than its looks. "BUTTON": something
+ * the user clicks or taps (a button, chip, tab or pill). Receivers can map
+ * it to their own button widget; others draw it like any other frame.
+ */
+export type IRNodeRole = "BUTTON";
+
 export interface IRNode {
   id: string;
   name: string;
@@ -408,6 +415,13 @@ export interface IRNode {
   componentKey?: string;
   /** Present when type === "INSTANCE"; the resolved variant property map. */
   variantProperties?: Record<string, string>;
+  /** Present when the node was recognised as interactive; see IRNodeRole. */
+  role?: IRNodeRole;
+  /**
+   * True when the node hides whatever of its children falls outside it,
+   * following its corner radius (Figma's "Clip content"). Absent means false.
+   */
+  clipsContent?: boolean;
   constraints: IRConstraints;
 }
 
