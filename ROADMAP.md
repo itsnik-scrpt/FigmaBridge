@@ -25,18 +25,17 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done
   verification, backpressure drop, and heartbeat termination.
   `npm test -w figmabridge-daemon` runs in CI without manual steps.
 
-- [ ] **Unity compile check in CI**
-  Add a GitHub Actions job that compiles the Unity package (via
-  [game-ci/unity-test-framework](https://game.ci/) or a lightweight
-  csc-based syntax pass) so PRs can't break the C# build.
-  *Acceptance: CI fails on C# compile errors.*
+- [x] **Unity compile check in CI**
+  `figmabridge-engine-unity/Tests~/CompileCheck` builds the runtime sources
+  against Unity's reference assemblies with the plain .NET SDK. Limits: the
+  published reference assemblies are Unity 2021.3, so code inside
+  `#if UNITY_2022_2_OR_NEWER` and the Editor assembly are not compiled.
 
-- [ ] **IR conformance fixtures**
-  A `fixtures/` directory of hand-authored IR documents (valid and
-  invalid) validated by the zod schemas in core and consumed by the
-  Unity parser tests, proving both implementations read the same schema.
-  *Acceptance: ≥10 fixtures; both TS and C# sides assert identical
-  accept/reject outcomes.*
+- [x] **IR conformance fixtures**
+  `fixtures/` holds valid documents, invalid documents and patch cases.
+  The TypeScript validators and the Unity C# parser both run against them
+  in CI; every valid document must survive a parse/write roundtrip in C#
+  without losing a field.
 
 - [x] **Plugin↔core type parity**
   `figmabridge-plugin/src/ir-types.ts` (and the daemon's `vendor/diff.ts`)
@@ -51,13 +50,17 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done
   drives it with a simulated plugin so the pipeline can be tried without
   Figma or an engine.
 
-- [ ] **Bring the Unity receiver in line with the canonical IR**
-  The Unity parser still reads some fields differently from
-  `figmabridge-core` (dimension modes, variant properties) and does not
-  use `layout.position` or `/assets/<hash>`. It has not been run against
-  the current daemon.
-  *Acceptance: the conformance fixtures below parse identically in C# and
-  TS; a FULL_SYNC from the demo renders in Unity.*
+- [ ] **Verify the Unity receiver inside Unity**
+  The parser now reads the canonical IR (proved by the conformance run),
+  and layout, positioning, asset loading and hot-reload spacing were
+  fixed, but none of the rendering has been run in the Unity editor.
+  *Acceptance: the demo design renders in Unity 2022.3 and matches the
+  browser preview; hot reload preserves state.*
+
+- [ ] **Verify the plugin inside Figma**
+  The extractor is tested against a simulated Figma document only. Follow
+  `docs/testing-in-figma.md` on a real file and fix what differs.
+  *Acceptance: every row of the "Things to try" table behaves as described.*
 
 - [ ] **Automated browser test for the preview**
   The preview and the plugin panel are verified by hand with Playwright

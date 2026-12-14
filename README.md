@@ -82,13 +82,15 @@ In Figma: **Plugins → Development → Import plugin from manifest…** and sel
 
 Select a single frame to sync just that frame; with nothing (or several things) selected, the whole current page is synced. Image fills are sent along with the document.
 
+Development plugins need the **Figma desktop app**. For a full walkthrough, a checklist of things to try, what is and is not carried across, and troubleshooting, see **[Testing with a real Figma file](docs/testing-in-figma.md)**.
+
 ### 4. Watch it in the browser
 
 Open <http://127.0.0.1:4300/> while the daemon is running. Whatever the plugin syncs appears there and updates as you edit in Figma.
 
 ### 5. Add the Unity receiver
 
-> **Status:** the Unity package has not yet been run against the rest of the pipeline in this repository's tests or CI, and it still reads some fields differently from the canonical IR (for example dimension modes and variant properties). Treat it as work in progress; the browser preview is the verified receiver.
+> **Status:** the Unity package is checked in CI without Unity: it is compiled against Unity's reference assemblies, and its IR parser and JSON Patch code pass the shared conformance fixtures. It has **not yet been run inside the Unity editor** against the current daemon, so rendering is unverified. The browser preview is the verified receiver. Steps to try it are in [`figmabridge-engine-unity/README.md`](figmabridge-engine-unity/README.md#try-it).
 
 Copy `figmabridge-engine-unity/` into your project's `Packages/` folder (or add via Package Manager → "Add package from disk"). Open **Window → FigmaBridge → Receiver**, press **Connect**, and the current Figma page appears as a live UI Toolkit tree. Edit in Figma — layout hot-reloads in Unity while preserving runtime state (input values, focus, scroll positions, event bindings).
 
@@ -141,12 +143,15 @@ npm run check:demo       # every demo document must be valid IR
 | **figmabridge-daemon** | A real daemon on an ephemeral port driven by mock plugin and engine clients: handshake, patch-vs-full-sync routing, asset verification and forwarding, backpressure, heartbeat, shutdown. |
 | **figmabridge-plugin** | The extractor run against a fake Figma document (its output must be valid IR), the WebSocket client against the real daemon, image hashing and asset resolution. |
 
-The Unity package has no automated tests and is not compiled in CI yet (see the [roadmap](ROADMAP.md)).
+| **figmabridge-engine-unity** | No Unity needed: `dotnet build figmabridge-engine-unity/Tests~/CompileCheck` compiles the runtime against Unity's reference assemblies, and `dotnet run --project figmabridge-engine-unity/Tests~/Conformance` runs the IR parser and JSON Patch code against the shared fixtures. Rendering inside Unity is not tested. |
+
+`fixtures/` holds the documents and patch cases that the TypeScript and C# implementations must both read identically.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
+| [Testing with a real Figma file](docs/testing-in-figma.md) | Step-by-step: load the plugin in Figma, what to try, what is carried across, troubleshooting |
 | [Getting Started](docs/getting-started.md) | 15-minute tutorial: clone → daemon → plugin → Unity hot reload |
 | [Architecture](docs/architecture.md) | 3-tier design, threading models, failure isolation, performance |
 | [IR Schema Reference](docs/ir-schema.md) | Every IR type, field tables, engine mappings, versioning policy |

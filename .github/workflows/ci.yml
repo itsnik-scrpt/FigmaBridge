@@ -57,6 +57,24 @@ jobs:
       - name: Bundle Figma plugin (esbuild)
         run: npm run build -w figmabridge-plugin
 
+  unity:
+    name: Unity package (compile check & IR conformance)
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compile the runtime against Unity reference assemblies
+        run: dotnet build figmabridge-engine-unity/Tests~/CompileCheck
+
+      - name: Run the IR parser and JSON Patch against the shared fixtures
+        run: dotnet run --project figmabridge-engine-unity/Tests~/Conformance
+
   zero-stub:
     name: Zero-stub policy check
     runs-on: ubuntu-latest
