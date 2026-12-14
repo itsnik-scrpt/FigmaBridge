@@ -229,6 +229,7 @@ describe("events", () => {
     const seen: number[] = [];
     router.on("patchReceived", (message) => seen.push(message.baseVersion));
 
+    await router.handleMessage(plugin.id, fullSync(makeDocument()));
     await router.handleMessage(plugin.id, patch("doc-1", 3, []));
     await router.handleMessage(engine.id, patch("doc-1", 4, []));
 

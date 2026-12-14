@@ -26,6 +26,11 @@ import {
 import type { TestDaemon } from "./helpers";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// A valid 1x1 opaque red PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64"
+);
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>');
 
 let harness: TestDaemon | null = null;
@@ -144,7 +149,9 @@ describe("HELLO handshake", () => {
 
     // Documented resync mechanism (protocol.md §5.1): HELLO again.
     await engine.hello("ENGINE");
-    expect(await engine.next("FULL_SYNC")).toEqual(sync);
+    const resent = await engine.next("FULL_SYNC");
+    expect(resent.document).toEqual(sync.document);
+    expect(resent.id).not.toBe(sync.id);
   });
 });
 
@@ -229,7 +236,7 @@ describe("FULL_SYNC routing", () => {
     await flush(plugin, otherPlugin);
     expect(plugin.unread()).toEqual([]);
     expect(otherPlugin.unread()).toEqual([]);
-    expect(daemon.router.getLatestFullSync()).toEqual(sync);
+    expect(daemon.router.getLatestFullSync()?.document).toEqual(sync.document);
     expect(daemon.patchEngine.getVersion("doc-1")).toBe(1);
   });
 
@@ -244,7 +251,8 @@ describe("FULL_SYNC routing", () => {
     const lateEngine = await connectRaw();
     await lateEngine.hello("ENGINE");
 
-    expect(await lateEngine.nextAny()).toEqual(latest);
+    const replayed = await lateEngine.nextAny();
+    expect(replayed).toMatchObject({ type: "FULL_SYNC", document: latest.document });
   });
 
   it("does not replay anything to a late engine when no FULL_SYNC has been seen", async () => {
@@ -306,8 +314,9 @@ describe("FULL_SYNC to PATCH conversion", () => {
     expect(JSON.stringify(derived.patches).length).toBeLessThan(JSON.stringify(v2).length);
     expect(applyJsonPatch(v1, derived.patches)).toEqual(v2);
 
-    // The router also forwards the FULL_SYNC itself verbatim (protocol.md §3.2).
-    expect(await engine.nextAny()).toEqual(secondSync);
+    // The PATCH replaces the FULL_SYNC for this engine: nothing else follows.
+    await flush(plugin, engine);
+    expect(engine.unread()).toEqual([]);
     expect(daemon.patchEngine.getState("doc-1")).toEqual(v2);
     expect(daemon.patchEngine.getVersion("doc-1")).toBe(2);
   });
@@ -333,20 +342,44 @@ describe("FULL_SYNC to PATCH conversion", () => {
       expect(derived.baseVersion).toBe(version);
       engineCopy = applyJsonPatch(engineCopy, derived.patches);
       expect(engineCopy).toEqual(current);
-      await engine.next("FULL_SYNC");
+    }
+    await flush(plugin, engine);
+    expect(engine.unread()).toEqual([]);
+  });
+
+  it("sends the full document to engines that lack the baseline and a PATCH to those that have it", async () => {
+    const { connect, connectRaw } = await start();
+    const plugin = await connect("PLUGIN");
+    const veteran = await connect("ENGINE", "veteran");
+    plugin.send(fullSync(makeDocument("doc-1", "v1")));
+    await veteran.next("FULL_SYNC");
+
+    // Joins before identifying itself as an engine, so it has no baseline yet.
+    const newcomer = await connectRaw();
+    plugin.send(fullSync(makeDocument("doc-1", "v2")));
+    expect(await veteran.next("PATCH")).toMatchObject({ baseVersion: 1 });
+    await newcomer.hello("ENGINE", "newcomer");
+    expect(await newcomer.nextAny()).toMatchObject({ type: "FULL_SYNC", document: { name: "v2" } });
+
+    plugin.send(fullSync(makeDocument("doc-1", "v3")));
+    for (const engine of [veteran, newcomer]) {
+      expect(await engine.nextAny()).toMatchObject({
+        type: "PATCH",
+        baseVersion: 2,
+        patches: [{ op: "replace", path: "/name", value: "v3" }],
+      });
     }
   });
 
-  it("sends an empty PATCH when the document did not change", async () => {
+  it("sends nothing when the document did not change", async () => {
     const { connect } = await start();
     const plugin = await connect("PLUGIN");
     const engine = await connect("ENGINE");
     plugin.send(fullSync(makeDocument()));
     plugin.send(fullSync(makeDocument()));
+    await flush(plugin, engine);
 
-    const derived = await engine.next("PATCH");
-    expect(derived.patches).toEqual([]);
-    expect(derived.baseVersion).toBe(1);
+    expect(engine.unread().map((message) => message.type)).toEqual(["FULL_SYNC"]);
   });
 
   it("tracks each documentId independently", async () => {
@@ -419,7 +452,19 @@ describe("PATCH routing", () => {
     });
   });
 
-  it("still relays a PATCH it cannot apply, and resets its own baseline", async () => {
+  it("gives a late engine the document with plugin PATCHes already applied", async () => {
+    const { connect } = await start();
+    const plugin = await connect("PLUGIN");
+    plugin.send(fullSync(makeDocument("doc-1", "original")));
+    plugin.send(patch("doc-1", 1, [{ op: "replace", path: "/name", value: "patched" }]));
+    await plugin.roundtrip();
+
+    const engine = await connect("ENGINE");
+
+    expect(await engine.next("FULL_SYNC")).toMatchObject({ document: { name: "patched" } });
+  });
+
+  it("rejects a PATCH it cannot apply, tells the plugin, and resets the baseline", async () => {
     const { connect, daemon } = await start();
     const plugin = await connect("PLUGIN");
     const engine = await connect("ENGINE");
@@ -429,8 +474,13 @@ describe("PATCH routing", () => {
     const broken = patch("doc-1", 1, [{ op: "remove", path: "/root/children/99" }]);
     plugin.send(broken);
 
-    expect(await engine.next("PATCH")).toEqual(broken);
+    const ack = await plugin.next("ACK");
+    expect(ack).toMatchObject({ ok: false, messageId: broken.id });
+    expect(ack.error).toMatch(/failed to apply patch .* send a FULL_SYNC to resynchronize/);
+    await engine.roundtrip();
+    expect(engine.unread()).toEqual([]);
     expect(daemon.patchEngine.getState("doc-1")).toBeNull();
+    expect(daemon.router.getLatestFullSync()).toBeNull();
 
     // With no baseline, the next FULL_SYNC is forwarded without a derived PATCH.
     const resync = fullSync(makeDocument("doc-1", "resynced"));
@@ -496,6 +546,45 @@ describe("ASSET forwarding", () => {
     // Success is silent for the plugin: no ACK is sent for a stored asset.
     await plugin.roundtrip();
     expect(plugin.unread()).toEqual([]);
+  });
+
+  it("keeps PNG bytes untouched when WebP conversion is off (the default)", async () => {
+    const { connect } = await start();
+    const plugin = await connect("PLUGIN");
+    const engine = await connect("ENGINE");
+
+    plugin.send(inlineAsset(PNG, "PNG", "image/png"));
+
+    const forwarded = await engine.next("ASSET");
+    expect(forwarded.asset).toMatchObject({ hash: sha256Hex(PNG), type: "PNG", mimeType: "image/png" });
+    expect(fs.readFileSync(forwarded.asset.localPath as string).equals(PNG)).toBe(true);
+  });
+
+  it("re-encodes PNG as WebP when enabled, keeping the plugin's hash as the asset identity", async () => {
+    const { connect, daemon } = await start({ enableWebpConversion: true });
+    const plugin = await connect("PLUGIN");
+    const engine = await connect("ENGINE");
+    const hash = sha256Hex(PNG);
+
+    plugin.send(inlineAsset(PNG, "PNG", "image/png"));
+
+    const forwarded = await engine.next("ASSET");
+    expect(forwarded.asset).toMatchObject({ hash, type: "WEBP", mimeType: "image/webp" });
+    expect(forwarded.asset.localPath).toMatch(new RegExp(`${hash}\\.webp$`));
+    const onDisk = fs.readFileSync(forwarded.asset.localPath as string);
+    expect(onDisk.subarray(0, 4).toString("latin1")).toBe("RIFF");
+    expect(onDisk.subarray(8, 12).toString("latin1")).toBe("WEBP");
+    expect(daemon.assetCache.get(hash)).toMatchObject({ type: "WEBP" });
+    await plugin.roundtrip();
+    expect(plugin.unread()).toEqual([]);
+  });
+
+  it("still rejects a PNG whose bytes do not match its hash when WebP conversion is on", async () => {
+    const { connect } = await start({ enableWebpConversion: true });
+    const plugin = await connect("PLUGIN");
+    const sent = inlineAsset(PNG, "PNG", "image/png", sha256Hex(SVG));
+    plugin.send(sent);
+    expect(await plugin.next("ACK")).toMatchObject({ ok: false, messageId: sent.id });
   });
 
   it("rejects bytes that do not match the declared hash and forwards nothing", async () => {
