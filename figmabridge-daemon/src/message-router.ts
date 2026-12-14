@@ -5,7 +5,8 @@
  * Routing rules:
  *  - HELLO            -> reply ACK to the sender; classify client as
  *                        PLUGIN or ENGINE based on clientType. An engine
- *                        then receives the current document as a FULL_SYNC
+ *                        then receives the current document as a FULL_SYNC,
+ *                        followed by an ASSET for each of its cached assets
  *                        (re-sending HELLO is how an engine asks to resync).
  *  - PING             -> reply PONG to the sender.
  *  - FULL_SYNC (plugin) -> becomes the new baseline for its documentId.
@@ -239,7 +240,32 @@ export class MessageRouter extends EventEmitter {
       if (current) {
         this.sendTo(client, current);
         client.syncedDocuments.add(current.document.documentId);
+        this.replayAssets(client, current);
       }
+    }
+  }
+
+  /**
+   * Sends `client` an ASSET message for every asset `sync`'s document
+   * lists that is already in the cache, so an engine that connects after
+   * the plugin uploaded the images still learns where they are.
+   */
+  private replayAssets(client: ClientHandle, sync: FullSyncMessage): void {
+    for (const asset of sync.document.assets) {
+      const record = this.assetCache.get(asset.hash);
+      if (!record) continue;
+      const message: AssetMessage = {
+        id: createMessageId(),
+        timestamp: Date.now(),
+        type: "ASSET",
+        asset: {
+          ...asset,
+          type: record.type as AssetMessage["asset"]["type"],
+          mimeType: record.mimeType,
+          localPath: path.resolve(record.filePath),
+        },
+      };
+      this.sendTo(client, message);
     }
   }
 

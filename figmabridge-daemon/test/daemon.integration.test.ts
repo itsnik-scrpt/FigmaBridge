@@ -696,6 +696,31 @@ describe("ASSET forwarding", () => {
     expect(engine.unread()).toEqual([]);
   });
 
+  it("replays a document's cached assets to an engine that connects later", async () => {
+    const { connect } = await start();
+    const plugin = await connect("PLUGIN");
+    const hash = sha256Hex(SVG);
+    const document = makeDocument();
+    document.assets = [
+      { hash, type: "SVG", mimeType: "image/svg+xml" },
+      { hash: sha256Hex(PNG), type: "PNG", mimeType: "image/png" }, // listed, never uploaded
+    ];
+    plugin.send(fullSync(document));
+    plugin.send(inlineAsset(SVG, "SVG", "image/svg+xml"));
+    await plugin.roundtrip();
+    // The asset is stored asynchronously; wait until it is in the cache.
+    await vi.waitFor(() => expect(harness?.daemon.assetCache.has(hash)).toBe(true));
+
+    const engine = await connect("ENGINE");
+
+    expect((await engine.nextAny()).type).toBe("FULL_SYNC");
+    const replayed = await engine.next("ASSET");
+    expect(replayed.asset).toMatchObject({ hash, type: "SVG", mimeType: "image/svg+xml" });
+    expect(fs.readFileSync(replayed.asset.localPath as string).equals(SVG)).toBe(true);
+    await engine.roundtrip();
+    expect(engine.unread()).toEqual([]);
+  });
+
   it("serves an asset re-sent with identical bytes from the same cache entry", async () => {
     const { connect, daemon } = await start();
     const plugin = await connect("PLUGIN");
