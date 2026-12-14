@@ -50,21 +50,14 @@ afterEach(async () => {
 });
 
 describe("server lifecycle", () => {
-  it("binds an ephemeral port and answers plain HTTP with an identifying banner", async () => {
+  it("binds an ephemeral port and answers /health with an identifying banner", async () => {
     const { port, daemon } = await start();
     expect(port).toBeGreaterThan(0);
     expect(daemon.server.getPort()).toBe(port);
 
-    const body = await new Promise<string>((resolve, reject) => {
-      http
-        .get(`http://127.0.0.1:${port}/`, (res) => {
-          let text = "";
-          res.on("data", (chunk) => (text += chunk));
-          res.on("end", () => resolve(text));
-        })
-        .on("error", reject);
-    });
-    expect(body).toBe("figmabridge-daemon\n");
+    const response = await fetch(`http://127.0.0.1:${port}/health`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("figmabridge-daemon\n");
   });
 
   it("refuses to start twice", async () => {
@@ -85,6 +78,51 @@ describe("server lifecycle", () => {
     expect(daemon.server.getPort()).toBeNull();
     expect(daemon.server.getActiveConnectionCount()).toBe(0);
     await expect(daemon.stop()).resolves.toBeUndefined();
+  });
+});
+
+describe("HTTP endpoints", () => {
+  it("serves the browser preview at /", async () => {
+    const { port } = await start();
+    const response = await fetch(`http://127.0.0.1:${port}/`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await response.text()).toContain("<title>FigmaBridge Preview</title>");
+  });
+
+  it("serves cached assets by hash with their content type", async () => {
+    const { port, connect } = await start();
+    const plugin = await connect("PLUGIN");
+    const engine = await connect("ENGINE");
+    plugin.send(inlineAsset(SVG, "SVG", "image/svg+xml"));
+    await engine.next("ASSET");
+
+    const response = await fetch(`http://127.0.0.1:${port}/assets/${sha256Hex(SVG)}?v=2`);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/svg+xml");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await response.arrayBuffer()).equals(SVG)).toBe(true);
+  });
+
+  it.each([
+    ["an unknown asset hash", `/assets/${"0".repeat(64)}`, 404],
+    ["a malformed asset hash", "/assets/abc", 404],
+    ["a path traversal attempt", "/assets/..%2F..%2Fetc%2Fpasswd", 404],
+    ["an unknown path", "/nope", 404],
+  ])("answers %s with %s", async (_name, path, status) => {
+    const { port } = await start();
+    const response = await fetch(`http://127.0.0.1:${port}${path}`);
+    expect(response.status).toBe(status);
+  });
+
+  it("rejects methods other than GET and HEAD", async () => {
+    const { port } = await start();
+    const post = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "x" });
+    expect(post.status).toBe(405);
+    const head = await fetch(`http://127.0.0.1:${port}/health`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
   });
 });
 

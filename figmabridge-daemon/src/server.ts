@@ -19,7 +19,9 @@
  *   pending log output is flushed before the process exits.
  */
 
+import * as fs from "fs";
 import * as http from "http";
+import * as path from "path";
 import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 
@@ -33,6 +35,10 @@ import { createMessageId, deserializeMessage, serializeMessage } from "./vendor/
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
 const HANDSHAKE_TIMEOUT_CLOSE_CODE = 4001;
 const MAX_MISSED_PONGS = 2;
+
+/** The browser preview receiver, served at "/". Resolves from both src/ and dist/. */
+const PREVIEW_HTML_PATH = path.join(__dirname, "..", "preview", "index.html");
+const ASSET_ROUTE = /^\/assets\/([0-9a-f]{64})$/;
 
 /** Optional behavior overrides, primarily for embedding the server in tests or other hosts. */
 export interface BridgeDaemonServerOptions {
@@ -106,10 +112,7 @@ export class BridgeDaemonServer {
     }
 
     await new Promise<void>((resolve, reject) => {
-      const httpServer = http.createServer((_req, res) => {
-        res.writeHead(200, { "content-type": "text/plain" });
-        res.end("figmabridge-daemon\n");
-      });
+      const httpServer = http.createServer((req, res) => this.handleHttpRequest(req, res));
 
       httpServer.once("error", (err) => reject(err));
 
@@ -186,6 +189,68 @@ export class BridgeDaemonServer {
 
   getActiveConnectionCount(): number {
     return this.connections.size;
+  }
+
+  /**
+   * Plain HTTP on the WebSocket port, read-only:
+   *   GET /                the browser preview receiver
+   *   GET /assets/<hash>   a cached asset's bytes, by SHA-256
+   *   GET /health          liveness banner
+   */
+  private handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const send = (status: number, contentType: string, body: string | Buffer): void => {
+      res.writeHead(status, {
+        "content-type": contentType,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(req.method === "HEAD" ? undefined : body);
+    };
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      send(405, "text/plain", "method not allowed\n");
+      return;
+    }
+
+    const pathname = (req.url ?? "/").split("?")[0];
+
+    if (pathname === "/health") {
+      send(200, "text/plain", "figmabridge-daemon\n");
+      return;
+    }
+
+    if (pathname === "/" || pathname === "/index.html") {
+      fs.readFile(PREVIEW_HTML_PATH, (err, html) => {
+        if (err) {
+          this.log.error("failed to read preview page", { error: err.message });
+          send(500, "text/plain", "preview page is unavailable\n");
+          return;
+        }
+        send(200, "text/html; charset=utf-8", html);
+      });
+      return;
+    }
+
+    const assetMatch = ASSET_ROUTE.exec(pathname);
+    if (assetMatch) {
+      // Only hashes present in the cache index are served, so the request
+      // path never reaches the filesystem directly.
+      const record = this.assetCache.get(assetMatch[1]);
+      if (!record) {
+        send(404, "text/plain", "asset not found\n");
+        return;
+      }
+      fs.readFile(record.filePath, (err, data) => {
+        if (err) {
+          send(404, "text/plain", "asset not found\n");
+          return;
+        }
+        send(200, record.mimeType, data);
+      });
+      return;
+    }
+
+    send(404, "text/plain", "not found\n");
   }
 
   private handleConnection(socket: WebSocket, req: http.IncomingMessage): void {
